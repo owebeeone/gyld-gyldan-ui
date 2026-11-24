@@ -1,0 +1,34 @@
+.gyld-record-handles {
+  display: block;
+  grid-column: 1 / -1;
+  max-inline-size: 100%;
+  margin-block-start: 0.15em;
+  font-size: 0.75em;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gyld-concept-nodes button .gyld-record-handles {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gyld-concept-nodes button .gyld-record-handles span {
+  display: inline;
+  overflow: visible;
+}
+
+.gyld-concept-nodes button:has(.gyld-record-handles) > span:first-child {
+  -webkit-line-clamp: 1;
+}
+
+.gyld-folder-graph .gyld-record-handles {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}

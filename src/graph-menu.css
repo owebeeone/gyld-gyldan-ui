@@ -1,0 +1,32 @@
+.gyld-graph-menu {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  min-inline-size: 10em;
+  margin: 0;
+  padding: 0.3em;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.5em;
+  background: var(--gyld-paper);
+  color: var(--gyld-ink);
+  box-shadow: 0 0.45em 1.3em color-mix(in srgb, var(--gyld-ink) 17%, transparent);
+}
+
+.gyld-graph-menu:popover-open {
+  display: grid;
+  gap: 0.15em;
+}
+
+.gyld-view .gyld-graph-menu button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.gyld-view .gyld-graph-menu button:is(:hover, :focus) {
+  background: var(--gyld-selection);
+}
+
+.gyld-view .gyld-graph-menu button:focus-visible {
+  outline-offset: -2px;
+}

@@ -1,0 +1,55 @@
+.gyld-record-form fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gyld-record-form label {
+  display: grid;
+  gap: 0.25rem;
+  font-weight: 600;
+}
+
+.gyld-record-form :is(input:not([type="checkbox"]), textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.15rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.35rem;
+  background: var(--gyld-paper);
+  color: var(--gyld-ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.gyld-record-form :is(input, textarea):focus-visible {
+  outline: 2px solid var(--gyld-accent);
+  outline-offset: 2px;
+}
+
+.gyld-record-form textarea { resize: vertical; }
+.gyld-record-form .gyld-requirement-input {
+  padding: 0.65rem;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.35rem;
+}
+.gyld-requirement-input legend {
+  padding-inline: 0.25rem;
+  font-weight: 600;
+}
+.gyld-record-form .gyld-record-check { display: flex; align-items: center; gap: 0.4rem; }
+.gyld-record-form [role="alert"], .gyld-record-load-error [role="alert"] { color: var(--gyld-error); }
+.gyld-record-instructions { white-space: pre-wrap; }
+
+.gyld-view .gyld-record-primary:not(:disabled) {
+  border-color: var(--gyld-action);
+  background: var(--gyld-action);
+  color: var(--gyld-paper);
+  font-weight: 650;
+}
+
+.gyld-view .gyld-record-primary:not(:disabled):hover { background: var(--gyld-ink); }

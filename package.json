@@ -1,0 +1,17 @@
+{
+  "name": "gyld-gyldan-ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "setup": "node scripts/link-dependencies.mjs",
+    "dev": "vite --host 127.0.0.1 --configLoader native",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "build": "npm run check && vite build --configLoader native",
+    "preview": "vite preview --host 127.0.0.1 --configLoader native"
+  }
+}

@@ -1,0 +1,28 @@
+.gyld-concept-camera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 0.4em;
+}
+
+.gyld-concept-camera output {
+  min-inline-size: 3.2em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.gyld-view .gyld-concept-camera button[aria-label] {
+  min-inline-size: 2em;
+  padding-inline: 0.3em;
+  text-align: center;
+}
+
+.gyld-concept-viewport {
+  cursor: grab;
+}
+
+.gyld-concept-viewport[data-graph-panning="true"],
+.gyld-concept-viewport[data-graph-panning="true"] * {
+  cursor: grabbing;
+  user-select: none;
+}

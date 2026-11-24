@@ -1,0 +1,53 @@
+.gyld-folder-entry {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  border-radius: 0.35em;
+}
+
+.gyld-folder-entry[data-folder-drop-target] {
+  display: flex;
+}
+
+.gyld-folder-entry[draggable="true"] {
+  cursor: grab;
+}
+
+.gyld-folder-entry[data-folder-drop-active="true"],
+.gyld-folder-list[data-folder-drop-active="true"] > .gyld-section {
+  outline: 2px solid var(--gyld-accent);
+  outline-offset: 0.2em;
+  background: var(--gyld-selection);
+}
+
+.gyld-view .gyld-folder-move {
+  margin-inline-start: 0.35em;
+  font-size: 0.89em;
+}
+
+.gyld-folder-error {
+  color: var(--gyld-error);
+}
+
+.gyld-folder-confirm {
+  max-inline-size: min(28em, calc(100vw - 3em));
+  padding: 1em 1.25em;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.55em;
+  color: var(--gyld-ink);
+  background: var(--gyld-paper);
+  box-shadow: 0 0.6em 2em #0003;
+}
+
+.gyld-folder-confirm::backdrop {
+  background: #0005;
+}
+
+.gyld-view .gyld-folder-confirm p {
+  margin-block: 0.75em 1em;
+}
+
+.gyld-view .gyld-folder-confirm button:last-child {
+  color: var(--gyld-error);
+}

@@ -1,0 +1,27 @@
+.gyld-linked-requirements {
+  display: grid;
+  min-width: 0;
+  gap: 0.6rem;
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--gyld-line);
+}
+
+.gyld-linked-requirements-heading {
+  justify-content: space-between;
+}
+
+.gyld-requirement {
+  display: grid;
+  min-width: 0;
+  gap: 0.4rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.4rem;
+  background: var(--gyld-surface);
+  overflow-wrap: anywhere;
+}
+
+.gyld-requirement :is(h4, dl, dd) { margin: 0; }
+.gyld-requirement :is(h4, dd) { white-space: pre-wrap; }
+.gyld-requirement h4 { font: inherit; font-weight: 650; }
+.gyld-requirement dt { color: var(--gyld-muted); font-weight: 600; }

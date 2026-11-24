@@ -1,0 +1,222 @@
+.gyld-handle-graph {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-block-size: 38em;
+  overflow: auto;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.5em;
+  background: var(--gyld-surface);
+}
+
+.gyld-handle-graph:focus-visible {
+  outline: 2px solid var(--gyld-accent);
+  outline-offset: 2px;
+}
+
+.gyld-handle-graph-canvas {
+  position: relative;
+  margin-inline: auto;
+}
+
+.gyld-project-handle-graph {
+  max-block-size: none;
+  overflow-x: hidden;
+}
+
+.gyld-project-handle-graph .gyld-handle-graph-nodes strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gyld-handle-graph-links {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.gyld-handle-graph-links path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--gyld-accent) 45%, var(--gyld-line));
+  stroke-width: 0.125;
+  transition: d 240ms ease;
+}
+
+.gyld-handle-graph-links .gyld-handle-arrow {
+  fill: var(--gyld-accent);
+  stroke: none;
+}
+
+.gyld-handle-graph-nodes {
+  margin: 0;
+  padding: 0;
+  list-style-type: none;
+}
+
+.gyld-handle-graph-nodes li {
+  position: absolute;
+  inline-size: 12em;
+  block-size: 4em;
+  transform: translateX(-50%);
+  transition: left 240ms ease, top 240ms ease;
+  animation: gyld-handle-node-appear 240ms ease both;
+}
+
+@keyframes gyld-handle-node-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.gyld-view .gyld-handle-graph-nodes button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 0.15em 0.35em;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0.45em 0.7em;
+  line-height: 1.15;
+  border-radius: 0.55em;
+}
+
+.gyld-view .gyld-handle-graph-nodes button[aria-current="true"] {
+  border-color: var(--gyld-accent);
+  box-shadow: inset 0.2em 0 var(--gyld-accent);
+  background: var(--gyld-selection);
+}
+
+.gyld-view .gyld-folder-graph button[data-folder-drop-active="true"] {
+  outline: 2px solid var(--gyld-accent);
+  outline-offset: 0.2em;
+  background: var(--gyld-selection);
+}
+
+.gyld-handle-graph-nodes strong {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gyld-folder-graph .gyld-handle-graph-nodes strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.gyld-folder-graph .gyld-handle-graph-nodes li {
+  transition: left 240ms ease, top 240ms ease, block-size 240ms ease;
+}
+
+.gyld-folder-content-counts {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 0.12em;
+  margin-block-start: 0.25em;
+  color: var(--gyld-muted);
+}
+
+.gyld-folder-content-counts [data-folder-content-count] {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5em;
+  min-inline-size: 0;
+  font-size: 0.8em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.gyld-folder-content-counts [data-folder-content-count] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gyld-folder-content-counts b {
+  color: var(--gyld-ink);
+}
+
+.gyld-folder-explorer-host {
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.gyld-folder-graph .gyld-handle-graph-nodes li {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 0.45em 0.7em;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.55em;
+  background: var(--gyld-paper);
+  cursor: pointer;
+}
+
+.gyld-folder-graph .gyld-handle-graph-nodes li:has([aria-current="true"]) {
+  border-color: var(--gyld-accent);
+  box-shadow: inset 0.2em 0 var(--gyld-accent);
+  background: var(--gyld-selection);
+}
+
+.gyld-view .gyld-folder-graph .gyld-handle-graph-nodes .gyld-folder-open {
+  flex: 1;
+  block-size: auto;
+  min-block-size: 2.1em;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.gyld-view .gyld-folder-graph .gyld-handle-graph-nodes .gyld-folder-type {
+  display: flex;
+  block-size: auto;
+  min-block-size: 0;
+  padding: 0.05em 0.2em;
+  border: 0;
+  border-radius: 0.15em;
+  background: transparent;
+  text-align: start;
+}
+
+.gyld-view .gyld-folder-graph .gyld-handle-graph-nodes .gyld-folder-type:not(:disabled):hover {
+  background: var(--gyld-selection);
+  color: var(--gyld-action);
+  text-decoration: underline;
+}
+
+.gyld-handle-graph-mode,
+.gyld-handle-graph-active {
+  font-size: 0.8em;
+}
+
+.gyld-handle-graph-parent {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.72em;
+  font-weight: 400;
+}
+
+.gyld-handle-graph-active {
+  color: var(--gyld-action);
+  font-weight: 650;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gyld-handle-graph-nodes li,
+  .gyld-folder-graph .gyld-handle-graph-nodes li,
+  .gyld-handle-graph-links path {
+    animation: none;
+    transition: none;
+  }
+}
