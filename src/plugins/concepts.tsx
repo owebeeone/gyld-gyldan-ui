@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ConceptGraph, type ConceptGraphItem } from '../concept-graph';
+import { useConceptWatch } from '../concept-watch';
 import { registerView, TOOL } from '../links';
+import { useGyldConnection } from '../live-connection';
 import { Empty, View } from '../ui';
 import { RecordHandles } from '../record-handles';
 import { useWorkspaceList, useWorkspaceMetadata, WorkspaceList } from '../workspace-views';
@@ -31,7 +33,10 @@ function ConceptReferences({ title, links, select }: {
 
 function Concepts() {
   const { metadata } = useWorkspaceMetadata();
-  const result = useWorkspaceList('concepts');
+  const { watchConcepts } = useGyldConnection();
+  const legacy = useWorkspaceList('concepts', undefined, !watchConcepts);
+  const watch = useConceptWatch(watchConcepts);
+  const result = watchConcepts ? { ...watch, folderTitle: undefined, loadMore: undefined } : legacy;
   const [graph, setGraph] = useState(false);
   const [selectedId, select] = useState<string>();
   const concepts = useMemo(() => [...(result.items ?? [])].sort((a, b) =>

@@ -5,7 +5,7 @@ interface FolderMember {
 }
 
 const documentLabels: Record<string, string> = {
-  Document: 'Documents', RequirementsDocument: 'Requirements', Design: 'Designs',
+  Document: 'Documents', SectionedDocument: 'Documents', RequirementsDocument: 'Requirements', Design: 'Designs',
   PlanDocument: 'Plans', InstructionsDocument: 'Instructions', NoteDocument: 'Notes',
 };
 const kindLabels: Record<string, string> = {

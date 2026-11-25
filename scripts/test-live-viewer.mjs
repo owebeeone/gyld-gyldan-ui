@@ -755,9 +755,11 @@ async function verifyReopenedFolders(controls, settings, taskId, documentId, req
 
 async function reloadViewer(page, controls) {
   const pageStart = await controls.evaluate('performance.timeOrigin');
+  const session = await controls.evaluate("sessionStorage.getItem('gyld.viewer.session')");
   await page.send('Page.reload');
   await waitFor('page reload', () => controls.evaluate(`performance.timeOrigin !== ${pageStart}`));
   await controls.connect();
+  assert.equal(await controls.evaluate("sessionStorage.getItem('gyld.viewer.session')"), session);
 }
 
 async function withPausedDesktopReads(page, viewer, desktop, check) {
@@ -803,10 +805,17 @@ async function sharedHandleScope(page, viewer, settings, transport, mainLabel, h
     await secondPage.send('Page.navigate', { url: viewer });
     await second.connect();
     await second.active(1, mainLabel);
+    const session = await primary.evaluate("sessionStorage.getItem('gyld.viewer.session')");
+    assert.ok(session);
+    assert.notEqual(await second.evaluate("sessionStorage.getItem('gyld.viewer.session')"), session);
     await primary.openHandles();
     await primary.click(overlay.label);
     try {
-      await Promise.all([primary.active(1, overlay.label), second.active(1, overlay.label)]);
+      await primary.active(1, overlay.label);
+      await second.active(1, mainLabel);
+      await secondPage.send('Page.navigate', { url: new URL(`?session=${session}`, viewer).href });
+      await second.connect();
+      await second.active(1, overlay.label);
     } catch (error) {
       console.error('Second browser after handle switch', await second.evaluate(`({
         title: document.querySelector('[data-gyld-active-handle]')?.innerText,
@@ -1272,8 +1281,17 @@ async function smoke(page, viewer, settings, openSecondBrowser) {
     await fill('Title', settings.documentTitle);
     await fill('Body', settings.body);
     await fill('Description (optional)', settings.description);
+    await click('Add section');
+    await click('Add diagram');
+    await fill('Diagram source', 'digraph Plan { Draft -> Review }');
+    const diagramLoaded = (container) => evaluate(`(() => {
+      const image = document.querySelector(${JSON.stringify(`${container} img.gyld-graphviz-preview`)});
+      return image?.complete && image.naturalWidth > 0;
+    })()`);
+    await waitFor('Graphviz preview in the editor', () => diagramLoaded('.gyld-record-form'));
     await click('Create document');
     const documentId = await record('Document details', settings.documentTitle, settings.body);
+    await waitFor('Graphviz diagram in the saved document', () => diagramLoaded('[aria-label="Document sections"]'));
     await click('Edit document');
     assert.equal(await perform('value', 'Title'), settings.documentTitle);
     assert.equal(await perform('value', 'Body'), settings.body);

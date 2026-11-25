@@ -9,6 +9,8 @@ const CONFIG = '/api/gyld/config';
 const COMMAND = '/api/gyld/command';
 const STREAM = '/api/gyld/stream';
 const SELECTION = '/api/gyld/selection';
+const CONCEPTS = '/api/gyld/concepts/stream';
+const VIEWER_SESSION_HEADER = 'x-gyld-viewer-session';
 const REQUEST_LIMIT = 1024 * 1024;
 const REPLY_LIMIT = 2 * 1024 * 1024;
 const SUBMISSION_LIMIT = REQUEST_LIMIT + 256;
@@ -24,8 +26,11 @@ const isUuid = (value) => typeof value === 'string' && UUID.test(value);
 const isDesktopId = (value) => Number.isSafeInteger(value) && value > 0;
 const isText = (value) => typeof value === 'string';
 const isBoolean = (value) => typeof value === 'boolean';
+const isTaskNote = (value) => hasContent(value) && [...value].length <= 1000;
 const WORKSPACE_VIEWS = new Set(['documents', 'folders', 'folder-entries', 'sessions', 'concepts', 'activity', 'release']);
-const DOCUMENT_CONCEPTS = new Set(['Document', 'RequirementsDocument', 'Design', 'PlanDocument', 'InstructionsDocument', 'NoteDocument']);
+const DOCUMENT_CONCEPTS = new Set([
+  'Document', 'SectionedDocument', 'RequirementsDocument', 'Design', 'PlanDocument', 'InstructionsDocument', 'NoteDocument',
+]);
 const REQUIREMENT_FIELDS = new Set(['statement', 'acceptance_criteria', 'priority']);
 
 function areRequirementDrafts(value) {
@@ -40,6 +45,32 @@ function isRequirementUpdate(value) {
   return jsonObject(value) && Object.keys(value).length === 5 && isUuid(value.record_id)
     && hasContent(value.expected_revision) && hasContent(value.statement)
     && hasContent(value.acceptance_criteria) && isText(value.priority);
+}
+
+function areSections(value, creating = false) {
+  return Array.isArray(value) && value.length > 0 && value.every(row =>
+    jsonObject(row) && Object.keys(row).every(key => ['id', 'section_number', 'title', 'body', 'diagrams'].includes(key))
+    && isText(row.section_number) && /^[1-9][0-9]*(?:\.[1-9][0-9]*)*$/.test(row.section_number)
+    && isText(row.title) && isText(row.body)
+    && (!Object.hasOwn(row, 'id') || (!creating && isUuid(row.id)))
+    && (!Object.hasOwn(row, 'diagrams') || (Array.isArray(row.diagrams) && row.diagrams.every(diagram =>
+      jsonObject(diagram) && Object.keys(diagram).every(key => ['id', 'format', 'source'].includes(key))
+      && diagram.format === 'graphviz-dot' && hasContent(diagram.source)
+      && (!Object.hasOwn(diagram, 'id') || (!creating && isUuid(diagram.id)))))));
+}
+
+function isSectionEdit(value) {
+  return jsonObject(value) && Object.keys(value).length === 2 && hasContent(value.expected_revision) && areSections(value.items);
+}
+
+function isTaskTitleCursor(value) {
+  if (!isText(value)) return false;
+  try {
+    const key = JSON.parse(value);
+    return Array.isArray(key) && key.length === 2 && isText(key[0]) && isUuid(key[1]);
+  } catch {
+    return false;
+  }
 }
 
 const commands = {
@@ -68,23 +99,34 @@ const commands = {
     required: { title: hasContent, body: isText },
     optional: {
       description: isText, parent_id: isUuid, concept: value => DOCUMENT_CONCEPTS.has(value),
-      requirements: areRequirementDrafts,
+      requirements: areRequirementDrafts, sections: value => areSections(value, true),
     },
   },
   'task.update': {
     write: true,
     required: { record_id: isUuid, expected_revision: hasContent, title: hasContent, instructions: hasContent },
   },
+  'task.note': {
+    write: true,
+    required: { record_id: isUuid, note: isTaskNote },
+  },
+  'task.transition': {
+    write: true,
+    required: { record_id: isUuid, expected_revision: hasContent, status: value => value === 'completed' || value === 'obsolete' },
+    optional: { note: isTaskNote },
+  },
   'document.update': {
     write: true,
     required: { record_id: isUuid, expected_revision: hasContent, title: hasContent, body: isText },
-    optional: { description: isText, requirement_update: isRequirementUpdate },
+    optional: { description: isText, requirement_update: isRequirementUpdate, section_edit: isSectionEdit },
   },
   'task.get': { required: { record_id: isUuid } },
-  'task.list': { required: {}, optional: { after: isUuid } },
+  'task.history': { required: { record_id: isUuid }, optional: { after: isUuid } },
+  'task.list': { required: {}, optional: { after: isText, order: value => value === 'title' } },
   'handle.list': { required: {}, optional: { after: isUuid } },
   'document.get': { required: { record_id: isUuid } },
   'document.requirements': { required: { record_id: isUuid }, optional: { after: isUuid, expected_revision: hasContent } },
+  'document.sections': { required: { record_id: isUuid }, optional: { after: isUuid, expected_revision: hasContent } },
   'record.provenance': { required: { record_id: isUuid } },
   'workspace.get': { required: {} },
   'workspace.list': {
@@ -149,21 +191,32 @@ export function loadMount(env) {
   if (!localAccess && token === undefined && node === undefined && key === undefined) {
     return null;
   }
-  const port = /^ws:\/\/127\.0\.0\.1:([0-9]{1,5})$/.exec(node ?? '')?.[1];
+  const loopbackNode = (value) => {
+    const port = /^ws:\/\/127\.0\.0\.1:([0-9]{1,5})$/.exec(value ?? '')?.[1];
+    return port && Number(port) >= 1 && Number(port) <= 65535;
+  };
   const hasToken = typeof token === 'string' && /^[!-~]{1,1024}$/.test(token);
-  if ((!localAccess && !hasToken) || !port || Number(port) < 1 || Number(port) > 65535 || !key) {
+  if ((!localAccess && !hasToken) || !loopbackNode(node) || !key) {
     throw new Error('Set GYLD_UI_TOKEN or GYLD_UI_LOCAL_ACCESS=1, plus GYLD_UI_GLADE_NODE (ws://127.0.0.1:PORT) and GYLD_UI_GLADE_KEY_FILE');
   }
   const share = env.GYLD_UI_GLADE_SHARE ?? 'ws-gyldan';
   if (!/^[a-z0-9_.-]{1,128}$/i.test(share)) {
     throw new Error('GYLD_UI_GLADE_SHARE must be a Glade share name');
   }
+  const conceptsShare = env.GYLD_UI_CONCEPTS_GLADE_SHARE;
+  if (conceptsShare !== undefined && (!/^[a-z0-9_.-]{1,128}$/i.test(conceptsShare) || conceptsShare === share)) {
+    throw new Error('The Concepts watch requires a distinct Glade share name');
+  }
+  const conceptsNode = env.GYLD_UI_CONCEPTS_GLADE_NODE;
+  if (conceptsNode !== undefined && (!conceptsShare || !loopbackNode(conceptsNode))) {
+    throw new Error('Set GYLD_UI_CONCEPTS_GLADE_SHARE and a loopback GYLD_UI_CONCEPTS_GLADE_NODE');
+  }
   const keyPath = resolve(key);
   const keyFile = realpathSync(keyPath);
   const mountId = signingMountId(keyFile, share);
   const bin = env.GYLD_UI_GLADE_BIN ? resolve(env.GYLD_UI_GLADE_BIN) : DEFAULT_BIN;
   const label = env.GYLD_UI_MOUNT_LABEL?.trim() || 'Gyldan project';
-  return { token, localAccess, node, share, keyPath, keyFile, bin, mountId, label, roles: configuredRoles(env.GYLD_UI_ROLES) };
+  return { token, localAccess, node, share, conceptsShare, conceptsNode, keyPath, keyFile, bin, mountId, label, roles: configuredRoles(env.GYLD_UI_ROLES) };
 }
 
 function localRequest(req) {
@@ -283,10 +336,14 @@ function isCommand(command) {
   if (command.op === 'workspace.list' && Object.hasOwn(command.args, 'folder_id') && command.args.view !== 'folders') {
     return false;
   }
+  if (command.op === 'task.list' && Object.hasOwn(command.args, 'after')) {
+    const validCursor = command.args.order === 'title' ? isTaskTitleCursor : isUuid;
+    if (!validCursor(command.args.after)) return false;
+  }
   if (command.op === 'document.create') {
     const structured = command.args.concept === 'RequirementsDocument';
     if (structured !== Object.hasOwn(command.args, 'requirements') ||
-        (structured && !hasContent(command.args.description))) {
+        (structured && (!hasContent(command.args.description) || Object.hasOwn(command.args, 'sections')))) {
       return false;
     }
   }
@@ -306,7 +363,7 @@ function isReply(reply) {
     typeof reply.error.message === 'string';
 }
 
-function launchGlade(mount) {
+function launchGlade(mount, mode = 'stream', share = mount.share, node = mount.node) {
   try {
     if (signingMountId(mount.keyFile, mount.share) !== mount.mountId) {
       throw new Error('The mounted signing key changed');
@@ -314,7 +371,7 @@ function launchGlade(mount) {
   } catch {
     throw new HttpError(503, 'unavailable', 'Restart the viewer to load the current Glade key.');
   }
-  return spawn(mount.bin, ['stream', '--node', mount.node, '--key-file', mount.keyFile, '--share', mount.share], {
+  return spawn(mount.bin, [mode, '--node', node, '--key-file', mount.keyFile, '--share', share], {
     env: {},
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -356,7 +413,7 @@ function receiveLines(input, limit, onLine, onFailure) {
   return stop;
 }
 
-function openStream(res, mount, streams, startChild) {
+function openStream(res, mount, streams, startChild, sessionId) {
   if (streams.size >= STREAM_LIMIT) {
     sendError(res, 429, 'busy', 'Close another live viewer stream before opening one.');
     return;
@@ -382,7 +439,7 @@ function openStream(res, mount, streams, startChild) {
   const readyTimer = setTimeout(close, READY_TIMEOUT);
   const stopOutput = receiveLines(child.stdout, REPLY_LIMIT + 128, receive, close);
   const stopDiagnostics = receiveLines(child.stderr, 8192, onDiagnostic, close);
-  streams.set(streamId, { submit, call });
+  streams.set(streamId, { submit, call, sessionId });
   res.once('close', close);
   child.once('close', close);
   child.on('error', close);
@@ -496,23 +553,28 @@ function requireSelection(selection, expectedRevision) {
   }
 }
 
-function getStream(streams, streamId) {
+function getStream(streams, streamId, sessionId) {
   const stream = streams.get(streamId);
-  if (!stream) {
+  if (!stream || stream.sessionId !== sessionId) {
     throw new HttpError(409, 'stream_unavailable', 'Reconnect to Glade before submitting commands.');
   }
   return stream;
 }
 
-async function runCommand(req, res, streams, selections) {
+function desktopScope(sessionId, desktopId) {
+  return `${sessionId}:${desktopId}`;
+}
+
+async function runCommand(req, res, streams, selections, sessionId) {
   try {
     const { streamId, id, command, desktopId, selectionRevision } = await readSubmission(req);
-    const selection = selections.get(desktopId);
+    const stream = getStream(streams, streamId, sessionId);
+    const selection = selections.get(desktopScope(sessionId, desktopId));
     requireSelection(selection, selectionRevision);
     if (selection.handleId !== (command.handle_id?.toLowerCase() ?? null)) {
       throw new HttpError(409, 'selection_changed', 'The command did not target the desktop’s active handle.');
     }
-    await getStream(streams, streamId).submit(id, command);
+    await stream.submit(id, command);
     if (!res.destroyed) {
       send(res, 202, { type: 'queued', id });
     }
@@ -536,15 +598,15 @@ function sendRequestError(req, res, error) {
   sendError(res, 400, 'invalid_request', 'The gateway could not read the submitted request.');
 }
 
-async function changeSelection(req, res, streams, selections, desktopId) {
+async function changeSelection(req, res, streams, selections, sessionId, scope) {
   try {
     const intent = await readBody(req);
     if (!intent || Object.keys(intent).length !== 3 || !isUuid(intent.streamId) ||
         !Number.isSafeInteger(intent.expectedRevision) || (intent.handleId !== null && !isUuid(intent.handleId))) {
       throw new HttpError(400, 'invalid_request', 'Send a handle ID, expected selection revision, and stream ID.');
     }
-    const stream = getStream(streams, intent.streamId);
-    const selection = selections.get(desktopId);
+    const stream = getStream(streams, intent.streamId, sessionId);
+    const selection = selections.get(scope);
     requireSelection(selection, intent.expectedRevision);
     const handleId = intent.handleId?.toLowerCase() ?? null;
     if (handleId !== selection.handleId) {
@@ -557,39 +619,98 @@ async function changeSelection(req, res, streams, selections, desktopId) {
           throw new HttpError(409, 'unavailable', 'This handle is unavailable in the current session.');
         }
       }
-      requireSelection(selections.get(desktopId), intent.expectedRevision);
-      selections.set(desktopId, handleId);
+      requireSelection(selections.get(scope), intent.expectedRevision);
+      selections.set(scope, handleId);
     }
     if (!res.destroyed) {
-      send(res, 200, selections.get(desktopId));
+      send(res, 200, selections.get(scope));
     }
   } catch (error) {
     sendRequestError(req, res, error);
   }
 }
 
-export function createGateway(mount, startChild = launchGlade) {
+function openConceptWatch(res, mount, startWatch, watches, scope, selection) {
+  if (watches.size >= STREAM_LIMIT) {
+    sendError(res, 429, 'busy', 'Close another Concepts watch first.');
+    return;
+  }
+  let child;
+  try {
+    child = startWatch(mount);
+  } catch {
+    sendError(res, 503, 'unavailable', 'The Concepts reader could not start.');
+    return;
+  }
+  const watch = { scope, close };
+  watches.add(watch);
+  const timer = setTimeout(close, REPLY_TIMEOUT);
+  const stopReading = receiveLines(child.stdout, REPLY_LIMIT, line => {
+    let reply;
+    try {
+      reply = decodeObject(line);
+    } catch {
+      close();
+      return;
+    }
+    if (!isReply(reply)) {
+      close();
+      return;
+    }
+    clearTimeout(timer);
+    if (!reply.ok) {
+      res.write(JSON.stringify({ type: 'error', selectionRevision: selection.revision, ...reply.error }) + '\n');
+      close();
+      return;
+    }
+    res.write(JSON.stringify({ ...reply.result, selectionRevision: selection.revision }) + '\n');
+    // Reconnect with a snapshot if a slow reader accumulates more than one full frame.
+    if (res.writableLength > REPLY_LIMIT) close();
+  }, close);
+  function close() {
+    if (!watches.delete(watch)) return;
+    clearTimeout(timer);
+    stopReading();
+    child.kill();
+    res.end();
+  }
+  res.on('close', close);
+  child.on('error', close);
+  child.on('close', close);
+  child.stdin.on('error', close);
+  child.stderr?.resume();
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.flushHeaders();
+  child.stdin.end(JSON.stringify({ v: 1, op: 'workspace.list', args: { view: 'concepts' },
+    ...(selection.handleId === null ? {} : { handle_id: selection.handleId }) }) + '\n');
+}
+
+export function createGateway(mount, startChild = launchGlade, startWatch = mount?.conceptsShare
+  ? current => launchGlade(current, 'watch', current.conceptsShare, current.conceptsNode) : undefined) {
   const localAccess = mount?.localAccess === true;
   const tokenDigest = mount && !localAccess ? digest(mount.token) : null;
   const streams = new Map();
-  // Desktop IDs are scoped to this mounted workspace session. A stream can
-  // carry commands from several desktops, each with its own selected handle.
+  const watches = new Set();
+  // Each viewer session can have several desktops with independent handles.
   let revision = randomInt(2 ** 40);
   const initialSelection = { handleId: null, revision };
-  const byDesktop = new Map();
+  const byScope = new Map();
   const selections = {
-    get(desktopId) {
-      return byDesktop.get(desktopId) ?? initialSelection;
+    get(scope) {
+      return byScope.get(scope) ?? initialSelection;
     },
-    set(desktopId, handleId) {
+    set(scope, handleId) {
       revision += 1;
-      byDesktop.set(desktopId, { handleId, revision });
+      byScope.set(scope, { handleId, revision });
+      for (const watch of watches) {
+        if (watch.scope === scope) watch.close();
+      }
     },
   };
   let submitting = 0;
   return (req, res, next) => {
     const path = req.url?.split('?', 1)[0];
-    if (path !== CONFIG && path !== COMMAND && path !== STREAM && path !== SELECTION) {
+    if (path !== CONFIG && path !== COMMAND && path !== STREAM && path !== SELECTION && path !== CONCEPTS) {
       next();
       return;
     }
@@ -610,6 +731,7 @@ export function createGateway(mount, startChild = launchGlade) {
         send(res, 200, {
           available: true, authorized: true, mountId, label, roles,
           ...(localAccess ? { requiresToken: false } : {}),
+          ...(startWatch ? { conceptsWatch: true } : {}),
         });
       } else {
         send(res, 200, mount ? { available: true, authorized: false } : { available: false });
@@ -617,30 +739,58 @@ export function createGateway(mount, startChild = launchGlade) {
       return;
     }
     let desktopId;
-    if (path === SELECTION) {
-      const query = new URLSearchParams(req.url.slice(SELECTION.length));
+    let expectedRevision;
+    if (path === SELECTION || path === CONCEPTS) {
+      const query = new URLSearchParams(req.url.slice(path.length));
       const value = query.get('desktopId');
       desktopId = Number(value);
-      if (query.size !== 1 || !value || !/^[1-9][0-9]*$/.test(value) || !isDesktopId(desktopId)) {
+      if (query.size !== (path === SELECTION ? 1 : 2) || !value || !/^[1-9][0-9]*$/.test(value) || !isDesktopId(desktopId)) {
         sendError(res, 400, 'invalid_request', 'Choose a valid Gryth desktop.');
         return;
+      }
+      if (path === CONCEPTS) {
+        const revision = query.get('selectionRevision');
+        expectedRevision = Number(revision);
+        if (revision === null || !/^[0-9]+$/.test(revision) || !Number.isSafeInteger(expectedRevision)) {
+          sendError(res, 400, 'invalid_request', 'Choose a valid selection revision.');
+          return;
+        }
       }
     }
     if (!mount) {
       sendError(res, 503, 'unavailable', 'Live Gyldan access is not configured.');
+      return;
     } else if (!permitted) {
       sendError(res, 401, 'unauthorized', 'Enter the viewer access token.');
-    } else if (path === STREAM) {
-      openStream(res, mount, streams, startChild);
+      return;
+    }
+    const suppliedSession = req.headers[VIEWER_SESSION_HEADER];
+    if (!isUuid(suppliedSession)) {
+      sendError(res, 400, 'invalid_request', 'Send a valid viewer session ID.');
+      return;
+    }
+    const sessionId = suppliedSession.toLowerCase();
+    const scope = desktopId === undefined ? undefined : desktopScope(sessionId, desktopId);
+    if (path === STREAM) {
+      openStream(res, mount, streams, startChild, sessionId);
+    } else if (path === CONCEPTS) {
+      const selection = selections.get(scope);
+      if (!startWatch) {
+        sendError(res, 503, 'unavailable', 'The Concepts watch is not configured.');
+      } else if (selection.revision !== expectedRevision) {
+        sendError(res, 409, 'selection_changed', 'The desktop’s active handle changed.');
+      } else {
+        openConceptWatch(res, mount, startWatch, watches, scope, selection);
+      }
     } else if (path === SELECTION && req.method === 'GET') {
-      send(res, 200, selections.get(desktopId));
+      send(res, 200, selections.get(scope));
     } else if (submitting >= SUBMISSION_COUNT_LIMIT) {
       sendError(res, 429, 'busy', 'The gateway is receiving too many commands.');
     } else {
       submitting += 1;
       const request = path === SELECTION
-        ? changeSelection(req, res, streams, selections, desktopId)
-        : runCommand(req, res, streams, selections);
+        ? changeSelection(req, res, streams, selections, sessionId, scope)
+        : runCommand(req, res, streams, selections, sessionId);
       return request.finally(() => { submitting -= 1; });
     }
   };

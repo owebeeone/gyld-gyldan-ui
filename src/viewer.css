@@ -4,6 +4,10 @@ html, body, #root {
   margin: 0;
 }
 
+body { font-family: system-ui, sans-serif; }
+
+:where(button, input, select, textarea) { font-family: inherit; }
+
 .gyld-workspace {
   display: flex;
   flex-direction: column;
@@ -24,7 +28,8 @@ html, body, #root {
   border-bottom: 1px solid #d5ded9;
   background: #f7f8f5;
   color: #172725;
-  font: 0.83rem/1.45 system-ui, sans-serif;
+  font-size: 0.83rem;
+  line-height: 1.45;
 }
 
 .gyld-connection :is(form, label, .gyld-connection-source) {
@@ -102,7 +107,8 @@ html, body, #root {
   overflow: auto;
   color: var(--gyld-ink);
   background: var(--gyld-surface);
-  font: 0.93em/1.5 system-ui, sans-serif;
+  font-size: 0.93em;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -254,5 +260,7 @@ html, body, #root {
   background: var(--gyld-surface);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 0.95em/1.65 ui-monospace, monospace;
+  font-family: inherit;
+  font-size: 0.95em;
+  line-height: 1.65;
 }

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "setup": "node scripts/link-dependencies.mjs",
+    "postsetup": "npm ci --prefix src/graphviz --ignore-scripts",
     "dev": "vite --host 127.0.0.1 --configLoader native",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",

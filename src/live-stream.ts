@@ -1,3 +1,5 @@
+import { VIEWER_SESSION_HEADER } from './viewer-session';
+
 export type WorkspaceView = 'documents' | 'folders' | 'folder-entries' | 'sessions' | 'concepts' | 'activity' | 'release';
 
 export interface RequirementDraft {
@@ -12,13 +14,33 @@ export interface RequirementUpdate extends RequirementDraft {
   priority: string;
 }
 
+export interface SectionDiagramDraft {
+  id?: string;
+  format: 'graphviz-dot';
+  source: string;
+}
+
+export interface DocumentSectionDraft {
+  id?: string;
+  section_number: string;
+  title: string;
+  body: string;
+  diagrams: SectionDiagramDraft[];
+}
+
+export interface DocumentSectionEdit {
+  expected_revision: string;
+  items: DocumentSectionDraft[];
+}
+
 export type GyldRequest = {
   v: 1;
   op: 'task.create' | 'document.create' | 'task.update' | 'document.update'
-    | 'task.get' | 'task.list' | 'document.get' | 'document.requirements' | 'workspace.get' | 'workspace.list'
+    | 'task.get' | 'task.list' | 'task.history' | 'task.note' | 'task.transition'
+    | 'document.get' | 'document.requirements' | 'document.sections' | 'workspace.get' | 'workspace.list'
     | 'handle.create' | 'handle.list' | 'record.provenance'
     | 'folder.create' | 'folder.move' | 'folder.remove' | 'command.status';
-  args: Record<string, string | boolean | RequirementDraft[] | RequirementUpdate>;
+  args: Record<string, string | boolean | RequirementDraft[] | RequirementUpdate | DocumentSectionDraft[] | DocumentSectionEdit>;
   request_id?: string;
 };
 
@@ -90,13 +112,13 @@ export class GyldStream {
   private readonly ready: Promise<string>;
   private resolveReady!: (id: string) => void;
   private rejectReady!: (error: GyldCommandError) => void;
-  private sessionId?: string;
+  private streamId?: string;
   private failure?: GyldCommandError;
   private pending?: Pending;
   private tail = Promise.resolve();
   private queued = 0;
 
-  constructor(private readonly token: string | null) {
+  constructor(private readonly token: string | null, private readonly viewerSessionId: string) {
     this.ready = new Promise((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
@@ -135,6 +157,7 @@ export class GyldStream {
       headers: {
         ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         'Content-Type': 'application/json',
+        [VIEWER_SESSION_HEADER]: this.viewerSessionId,
       },
       body: JSON.stringify({ handleId, expectedRevision, streamId }),
       cache: 'no-store',
@@ -184,6 +207,7 @@ export class GyldStream {
       headers: {
         ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         'Content-Type': 'application/json',
+        [VIEWER_SESSION_HEADER]: this.viewerSessionId,
       },
       body: JSON.stringify({
         streamId, id: pending.id, desktopId: pending.desktopId,
@@ -223,11 +247,11 @@ export class GyldStream {
 
   private receive(line: string) {
     const frame: StreamFrame = JSON.parse(line);
-    if (this.sessionId === undefined) {
+    if (this.streamId === undefined) {
       if (frame?.type !== 'ready' || !UUID.test(frame.streamId)) {
         throw unavailable();
       }
-      this.sessionId = frame.streamId;
+      this.streamId = frame.streamId;
       this.resolveReady(frame.streamId);
       return;
     }
@@ -249,7 +273,10 @@ export class GyldStream {
 
   private async read() {
     const response = await fetch('/api/gyld/stream', {
-      headers: this.token ? { Authorization: `Bearer ${this.token}` } : {},
+      headers: {
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        [VIEWER_SESSION_HEADER]: this.viewerSessionId,
+      },
       cache: 'no-store',
       signal: this.controller.signal,
     });

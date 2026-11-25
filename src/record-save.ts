@@ -4,7 +4,7 @@ type RecordKind = 'task' | 'document';
 
 export interface Receipt {
   request_id: string;
-  records?: Partial<Record<RecordKind | 'requirement', string>>;
+  records?: Partial<Record<RecordKind | 'requirement' | 'event', string>>;
   status?: 'unresolved';
 }
 
@@ -35,7 +35,7 @@ export function pendingIds(key: string): string[] {
   }
 }
 
-export function pendingKey(mount: GyldMount, kind: RecordKind) {
+export function pendingKey(mount: Pick<GyldMount, 'mountId'>, kind: RecordKind) {
   return `gyld.pending.${mount.mountId}.${kind}`;
 }
 

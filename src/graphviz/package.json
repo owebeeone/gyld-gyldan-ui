@@ -1,0 +1,7 @@
+{
+  "name": "gyld-graphviz-renderer",
+  "private": true,
+  "dependencies": {
+    "@viz-js/viz": "3.31.0"
+  }
+}

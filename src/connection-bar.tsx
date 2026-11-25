@@ -5,6 +5,7 @@ import { lazy, Suspense, useState, type FormEvent } from 'react';
 import { LIVE_HANDLE_ID, useGyldConnection } from './live-connection';
 import { TOOL, useOpenView, type Location } from './links';
 import { useWorkspaceMetadata } from './workspace-views';
+import { viewerSessionLink } from './viewer-session';
 
 const AssistancePanel = import.meta.env.DEV && __GYLD_ASSISTANCE__
   ? lazy(() => import('./debug/assistance-panel'))
@@ -20,6 +21,17 @@ export function ConnectionBar() {
   const [token, setToken] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
+  const [sessionLink, setSessionLink] = useState<string>();
+
+  async function copySessionLink() {
+    const link = viewerSessionLink(connection.viewerSessionId);
+    try {
+      await navigator.clipboard.writeText(link);
+      setSessionLink('copied');
+    } catch {
+      setSessionLink(link);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,6 +83,9 @@ export function ConnectionBar() {
         onClick={() => open?.(TOOL.tasks, location)}>Open live Tasks</button>
       <button type="button" disabled={actionsDisabled}
         onClick={() => open?.(TOOL.documents, location)}>Open live Documents</button>
+      <button type="button" onClick={() => void copySessionLink()}>Copy session link</button>
+      {sessionLink === 'copied' ? <span role="status">Session link copied</span>
+        : sessionLink && <input aria-label="Session link" readOnly value={sessionLink} onFocus={event => event.currentTarget.select()} />}
       {metadata?.read_only === false && <>
         <button className="gyld-live-action" type="button" disabled={actionsDisabled}
           onClick={() => open?.(TOOL.tasks, { ...location, create: true })}>New live task</button>

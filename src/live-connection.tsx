@@ -4,6 +4,8 @@ import {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 } from 'react';
 import { GyldCommandError, GyldStream, selectionReply, type GyldRequest, type GyldSelection } from './live-stream';
+import { readConceptWatch, type WatchConcepts } from './concept-watch';
+import { VIEWER_SESSION_HEADER } from './viewer-session';
 
 export { GyldCommandError, type GyldRequest } from './live-stream';
 
@@ -17,6 +19,7 @@ export type GyldMount = {
   mountId: string;
   label: string;
   roles: { id: string; label: string }[];
+  conceptsWatch?: boolean;
 };
 
 type Unready = { status: 'checking' | 'unconfigured' | 'locked' | 'offline'; mount?: undefined };
@@ -37,12 +40,14 @@ type Connection = Configuration & {
   disconnect: () => void;
   refresh: () => Promise<void>;
   invoke: <T>(request: GyldRequest, signal?: AbortSignal) => Promise<T>;
+  watchConcepts?: WatchConcepts;
   activeHandleId: string | null;
   cacheAuthority?: object;
   cacheRevision?: number;
   desktopVisible: boolean;
   selectingHandle: boolean;
   selectHandle: (handleId: string | null) => Promise<void>;
+  viewerSessionId: string;
 };
 
 const GyldConnection = createContext<Connection | undefined>(undefined);
@@ -95,17 +100,17 @@ async function configuration(token: string | null, signal?: AbortSignal): Promis
       ))) {
     return {
       status: 'ready',
-      mount: { mountId: config.mountId, label: config.label, roles: config.roles },
+      mount: { mountId: config.mountId, label: config.label, roles: config.roles, conceptsWatch: config.conceptsWatch === true },
       requiresToken,
     };
   }
   throw new GyldCommandError('unavailable', 'The Gyldan gateway returned an invalid configuration.');
 }
 
-async function sharedSelection(token: string | null, desktopId: number, signal?: AbortSignal) {
+async function sharedSelection(token: string | null, viewerSessionId: string, desktopId: number, signal?: AbortSignal) {
   try {
     return await selectionReply(await fetch(`/api/gyld/selection?desktopId=${desktopId}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), [VIEWER_SESSION_HEADER]: viewerSessionId },
       cache: 'no-store',
       signal,
     }));
@@ -146,7 +151,7 @@ async function retryBusy<T>(signal: AbortSignal, submit: () => Promise<T>, delay
   }
 }
 
-export function GyldConnectionProvider({ children }: { children: ReactNode }) {
+export function GyldConnectionProvider({ children, viewerSessionId }: { children: ReactNode; viewerSessionId: string }) {
   const desktopId = useGrip(DESKTOP_CURRENT) ?? 1;
   const activeDesktop = useRef(desktopId);
   const authority = useRef<Authority | null>(null);
@@ -302,7 +307,7 @@ export function GyldConnectionProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     const current = active.current;
     setFailedDesktop(undefined);
-    void sharedSelection(auth.token, id, controller.signal).then(selection => {
+    void sharedSelection(auth.token, viewerSessionId, id, controller.signal).then(selection => {
       if (!controller.signal.aborted) {
         applySelection(current, auth, id, selection);
       }
@@ -312,14 +317,14 @@ export function GyldConnectionProvider({ children }: { children: ReactNode }) {
       }
     });
     return () => controller.abort();
-  }, [applySelection, desktopId, state]);
+  }, [applySelection, desktopId, state, viewerSessionId]);
 
   const syncSelection = useCallback(async (current: ActiveScope, signal?: AbortSignal) => {
-    const selection = await sharedSelection(current.authority.token, current.desktopId, signal);
+    const selection = await sharedSelection(current.authority.token, viewerSessionId, current.desktopId, signal);
     if (!signal?.aborted) {
       applySelection(current, current.authority, current.desktopId, selection);
     }
-  }, [applySelection]);
+  }, [applySelection, viewerSessionId]);
 
   const verifyWriteScope = useCallback(async (current: ActiveScope, signal: AbortSignal) => {
     if (!current.verified) {
@@ -359,10 +364,10 @@ export function GyldConnectionProvider({ children }: { children: ReactNode }) {
 
   const getStream = useCallback((current: ActiveScope) => {
     if (stream.current === null || stream.current.closed) {
-      stream.current = new GyldStream(current.authority.token);
+      stream.current = new GyldStream(current.authority.token, viewerSessionId);
     }
     return stream.current;
-  }, []);
+  }, [viewerSessionId]);
 
   const selectHandle = useCallback(async (handleId: string | null) => {
     if (!scope || active.current !== scope) {
@@ -441,6 +446,34 @@ export function GyldConnectionProvider({ children }: { children: ReactNode }) {
     }
   }, [disconnect, getStream, refresh, scope, syncSelection, verifyWriteScope]);
 
+  const watchConcepts = useCallback<WatchConcepts>(async (consume, signal) => {
+    if (scope === null || active.current !== scope) throw selectionChanged();
+    const guard = AbortSignal.any([signal, scope.guard.signal]);
+    const { authority, desktopId: watchDesktop, selection } = scope;
+    const query = new URLSearchParams({ desktopId: String(watchDesktop), selectionRevision: String(selection.revision) });
+    try {
+      const response = await fetch(`/api/gyld/concepts/stream?${query}`, {
+        headers: { ...(authority.token ? { Authorization: `Bearer ${authority.token}` } : {}),
+          [VIEWER_SESSION_HEADER]: viewerSessionId },
+        cache: 'no-store', signal: guard,
+      });
+      await readConceptWatch(response, selection.revision, frame => {
+        guard.throwIfAborted();
+        if (active.current !== scope) throw selectionChanged();
+        consume(frame);
+      });
+    } catch (error) {
+      if (error instanceof GyldCommandError && active.current === scope && !guard.aborted) {
+        if (error.code === 'selection_changed') await syncSelection(scope, signal).catch(() => {});
+        if (error.code === 'unauthorized') {
+          if (authority.token === null) await refresh();
+          else disconnect();
+        }
+      }
+      throw error;
+    }
+  }, [disconnect, refresh, scope, syncSelection, viewerSessionId]);
+
   const desktopVisible = state.status === 'ready';
   const activeHandleId = scope?.selection.handleId ?? null;
   let connection: Configuration;
@@ -458,7 +491,8 @@ export function GyldConnectionProvider({ children }: { children: ReactNode }) {
   }
   return <GyldConnection.Provider value={{
     ...connection, connect, disconnect, refresh, invoke, activeHandleId, cacheAuthority: authorized?.cacheAuthority,
-    cacheRevision: scope?.selection.revision, desktopVisible, selectHandle, selectingHandle,
+    watchConcepts: connection.mount?.conceptsWatch ? watchConcepts : undefined,
+    cacheRevision: scope?.selection.revision, desktopVisible, selectHandle, selectingHandle, viewerSessionId,
   }}>
     {children}
   </GyldConnection.Provider>;

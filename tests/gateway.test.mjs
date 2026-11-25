@@ -88,6 +88,11 @@ test('mount IDs follow the Glade scope across gateway restarts', async t => {
   assert.match(original.mountId, /^[0-9a-f]{64}$/);
   assert.equal(loadMount({ ...env, GYLD_UI_GLADE_NODE: 'ws://127.0.0.1:1111' }).mountId, original.mountId);
   assert.notEqual(loadMount({ ...env, GYLD_UI_GLADE_SHARE: 'ws-other' }).mountId, original.mountId);
+  const separateWatch = loadMount({ ...env, GYLD_UI_CONCEPTS_GLADE_SHARE: 'ws-concepts',
+    GYLD_UI_CONCEPTS_GLADE_NODE: 'ws://127.0.0.1:1112' });
+  assert.equal(separateWatch.conceptsNode, 'ws://127.0.0.1:1112');
+  assert.throws(() => loadMount({ ...env, GYLD_UI_CONCEPTS_GLADE_SHARE: 'ws-concepts',
+    GYLD_UI_CONCEPTS_GLADE_NODE: 'ws://192.0.2.1:3417' }), /loopback GYLD_UI_CONCEPTS_GLADE_NODE/);
   const local = loadMount({ ...env, GYLD_UI_TOKEN: undefined, GYLD_UI_LOCAL_ACCESS: '1' });
   assert.equal(local.localAccess, true);
   assert.equal(local.token, undefined);
@@ -160,14 +165,17 @@ function fakeChild() {
   return child;
 }
 
-async function serve(t, fixtureMount) {
+const sessionHeader = 'x-gyld-viewer-session';
+const session = { [sessionHeader]: randomUUID() };
+
+async function serve(t, fixtureMount, startWatch) {
   const children = [];
   const middleware = createGateway(fixtureMount, (receivedMount) => {
     assert.equal(receivedMount, fixtureMount);
     const child = fakeChild();
     children.push(child);
     return child;
-  });
+  }, startWatch);
   const server = createServer((req, res) => {
     Promise.resolve(middleware(req, res, () => {
       res.writeHead(404).end();
@@ -186,9 +194,11 @@ async function serve(t, fixtureMount) {
   const get = (path, options) => fetch(base + path, {
     signal: AbortSignal.timeout(5000),
     ...options,
+    headers: { ...session, ...options?.headers },
   });
   return {
     base,
+    get,
     children,
     config: headers => get('/api/gyld/config', { headers }),
     getStream: (headers, signal = AbortSignal.timeout(5000)) => get('/api/gyld/stream', {
@@ -206,10 +216,52 @@ async function serve(t, fixtureMount) {
   };
 }
 
-async function openStream(t, api) {
+test('Concepts streams independently and closes the old reader when its desktop switches', async t => {
+  const watchers = [];
+  const api = await serve(t, mount, () => {
+    const reader = fakeChild();
+    watchers.push(reader);
+    return reader;
+  });
+  const commandStream = await openStream(t, api);
+  const watch = revision => `/api/gyld/concepts/stream?desktopId=1&selectionRevision=${revision}`;
+  assert.equal((await api.get(watch(commandStream.revision))).status, 401);
+  assert.equal((await (await api.config(auth)).json()).conceptsWatch, true);
+  const response = await api.get(watch(commandStream.revision), { headers: auth });
+  assert.equal(response.status, 200);
+  assert.deepEqual(watchers[0].commands, [{ v: 1, op: 'workspace.list', args: { view: 'concepts' } }]);
+  const otherWatch = await api.get(watch(commandStream.revision), { headers: { ...auth, [sessionHeader]: randomUUID() } });
+  assert.equal(otherWatch.status, 200);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const snapshot = { type: 'snapshot', version: 'old', items: [] };
+  watchers[0].stdout.write(JSON.stringify({ v: 1, ok: true, result: snapshot }) + '\n');
+  let received = '';
+  while (!received.includes('\n')) received += (await reader.read()).value;
+  assert.deepEqual(JSON.parse(received), { ...snapshot, selectionRevision: commandStream.revision });
+
+  const command = once(api.children[0], 'command', { signal: AbortSignal.timeout(5000) });
+  const switchResult = api.selection(1, { handleId: recordId, expectedRevision: commandStream.revision, streamId: commandStream.id });
+  const [{ id }] = await command;
+  api.children[0].reply(id, { v: 1, ok: true, result: { handle: { id: recordId } } });
+  const next = await (await switchResult).json();
+  assert.equal(next.handleId, recordId);
+  assert.equal((await reader.read()).done, true);
+  assert.equal(watchers[0].killed, true);
+  assert.equal(watchers[1].exitCode, null);
+  assert.equal((await api.get(watch(commandStream.revision), { headers: auth })).status, 409);
+  const nextResponse = await api.get(watch(next.revision), { headers: auth });
+  assert.equal(nextResponse.status, 200);
+  assert.equal(watchers[2].commands[0].handle_id, recordId);
+  const killed = once(watchers[2], 'killed', { signal: AbortSignal.timeout(5000) });
+  await nextResponse.body.cancel();
+  await otherWatch.body.cancel();
+  await killed;
+});
+
+async function openStream(t, api, headers = {}) {
   const controller = new AbortController();
   t.after(() => controller.abort());
-  const response = await api.getStream({}, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]));
+  const response = await api.getStream(headers, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]));
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type') ?? '', /application\/x-ndjson/);
   assert.match(response.headers.get('cache-control') ?? '', /no-store/);
@@ -232,7 +284,7 @@ async function openStream(t, api) {
   const ready = await next();
   assert.equal(ready.type, 'ready');
   assert.match(ready.streamId, /^[0-9a-f-]{36}$/i);
-  const { revision } = await (await api.selection(1)).json();
+  const { revision } = await (await api.selection(1, undefined, headers)).json();
   assert.ok(Number.isSafeInteger(revision));
   return { id: ready.streamId, revision, next, close: () => controller.abort() };
 }
@@ -305,10 +357,12 @@ test('explicit local access opens a stream and submits writes without a token', 
   assert.deepEqual(await stream.next(), { type: 'reply', id: envelope.id, reply: committed });
 });
 
-test('handle selection is shared per Gryth desktop and stale commands never reach Gyldan', async t => {
+test('handle selection is shared only in the same viewer session and desktop', async t => {
   const api = await serve(t, mount);
   const first = await openStream(t, api);
   const second = await openStream(t, api);
+  const independent = { [sessionHeader]: randomUUID() };
+  const third = await openStream(t, api, independent);
   const child = api.children[0];
   const select = (handleId, expectedRevision) => api.selection(1, {
     handleId, expectedRevision, streamId: first.id,
@@ -324,6 +378,7 @@ test('handle selection is shared per Gryth desktop and stale commands never reac
   assert.equal((await api.selection(1, undefined, { authorization: '' })).status, 401);
   assert.equal((await api.selection(1, {}, { origin: 'https://elsewhere.invalid' })).status, 403);
   assert.equal((await api.selection(0)).status, 400);
+  assert.equal((await api.getStream({ [sessionHeader]: '' })).status, 400);
   assert.deepEqual(await (await api.selection(1)).json(), { handleId: null, revision: first.revision });
   const unknown = await validate(recordId, { v: 1, ok: false, error: { code: 'unavailable', message: 'Hidden' } });
   assert.equal(unknown.status, 409);
@@ -337,6 +392,18 @@ test('handle selection is shared per Gryth desktop and stale commands never reac
   assert.deepEqual(await (await api.selection(1)).json(), selected);
   assert.deepEqual(await (await api.selection(2)).json(), { handleId: null, revision: first.revision });
   assert.deepEqual(await (await api.selection(37)).json(), { handleId: null, revision: first.revision });
+  assert.deepEqual(await (await api.selection(1, undefined, independent)).json(), { handleId: null, revision: third.revision });
+
+  const foreign = await api.command(frame(third, createDocument));
+  assert.equal(foreign.status, 409);
+  assert.equal((await foreign.json()).error.code, 'stream_unavailable');
+  const foreignSwitch = await api.selection(1, { handleId: recordId, expectedRevision: third.revision, streamId: first.id }, independent);
+  assert.equal(foreignSwitch.status, 409);
+  assert.equal((await foreignSwitch.json()).error.code, 'stream_unavailable');
+  const independentRead = frame(third, getWorkspace);
+  await assertQueued(api, independentRead, independent);
+  api.children[2].reply(independentRead.id, committed);
+  assert.deepEqual(await third.next(), { type: 'reply', id: independentRead.id, reply: committed });
 
   const stale = await api.command(frame(second, createDocument));
   assert.equal(stale.status, 409);
@@ -561,7 +628,10 @@ test('all supported operations reuse the stream and return ordered worker replie
     createFolder,
     moveEntry,
     removeFolder,
-    createDocument,
+    { ...createDocument, args: { ...createDocument.args, concept: 'SectionedDocument' } },
+    { ...createDocument, args: { ...createDocument.args, concept: 'PlanDocument', sections: [
+      { section_number: '1', title: 'Overview', body: '**Plan**', diagrams: [{ format: 'graphviz-dot', source: 'digraph {}' }] },
+    ] } },
     createRequirements,
     updateRequirementDocument,
     { ...documentRequirements, args: { ...documentRequirements.args, expected_revision: '7' } },
@@ -570,12 +640,23 @@ test('all supported operations reuse the stream and return ordered worker replie
     } },
     lookupDocument,
     documentRequirements,
+    { v: 1, op: 'document.sections', args: { record_id: recordId, expected_revision: 'sections-1' } },
+    { ...updateDocument, args: { ...updateDocument.args, section_edit: { expected_revision: 'sections-1', items: [
+      { id: recordId, section_number: '1', title: 'Overview', body: 'Revised' },
+    ] } } },
     lookupProvenance,
     updateDocument,
     updateTask,
     { v: 1, op: 'task.get', args: { record_id: recordId } },
+    { v: 1, op: 'task.history', args: { record_id: recordId, after: recordId } },
+    { v: 1, op: 'task.note', request_id: requestId, args: { record_id: recordId, note: 'Checklist signed' } },
+    { v: 1, op: 'task.transition', request_id: requestId, args: {
+      record_id: recordId, expected_revision: '7', status: 'obsolete', note: 'Work was superseded',
+    } },
     listTasks,
     nextTaskPage,
+    { v: 1, op: 'task.list', args: { order: 'title' } },
+    { v: 1, op: 'task.list', args: { order: 'title', after: JSON.stringify(['assemble', recordId]) } },
     getWorkspace,
     listFolders,
     folderPage,
@@ -626,7 +707,7 @@ test('the gateway preserves the application byte limit inside the HTTP envelope'
   const chunkedStatus = await new Promise((resolve, reject) => {
     const request = httpRequest(api.base + '/api/gyld/command', {
       method: 'POST',
-      headers: { ...auth, 'content-type': 'application/json', 'transfer-encoding': 'chunked' },
+      headers: { ...auth, ...session, 'content-type': 'application/json', 'transfer-encoding': 'chunked' },
       signal: AbortSignal.timeout(5000),
     }, reply => {
       reply.resume();

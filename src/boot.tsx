@@ -8,6 +8,7 @@ import { GyldConnectionProvider, useGyldConnection } from './live-connection';
 import { ConnectionBar } from './connection-bar';
 import { TOOL } from './links';
 import { useWorkspaceMetadata, WorkspaceMetadataProvider } from './workspace-views';
+import { openViewerSession } from './viewer-session';
 import './plugins/handles';
 import './plugins/handle-explorer';
 import './plugins/concepts';
@@ -25,24 +26,6 @@ grok.registerTap(PluginRegistryTap);
 const workspaceName = createAtomValueTap(WORKSPACE_NAME, { initial: 'Gyld on Gyldan' });
 grok.registerTap(workspaceName);
 registerSettingsTaps(grok);
-registerDesktopTaps(grok, {
-  entry: 'gyld-live-project',
-  foundation: {
-    layout: {
-      id: 'root', size: 100, direction: 'row',
-      children: [
-        { id: 'navigation', size: 25 },
-        { id: 'detail', size: 46 },
-        { id: 'activity', size: 29 },
-      ],
-    },
-    designate: {},
-    fallback: 'detail',
-  },
-  locked: true,
-  tools: [{ toolId: TOOL.handles }, { toolId: TOOL.tasks }, { toolId: TOOL.release }],
-});
-
 function Workspace() {
   const { desktopVisible } = useGyldConnection();
   const { metadata } = useWorkspaceMetadata();
@@ -56,10 +39,28 @@ function Workspace() {
   </div>;
 }
 
-export function boot(root: HTMLElement) {
+export async function boot(root: HTMLElement) {
+  const viewerSessionId = await openViewerSession();
+  registerDesktopTaps(grok, {
+    entry: `gyld-live-project:${viewerSessionId}`,
+    foundation: {
+      layout: {
+        id: 'root', size: 100, direction: 'row',
+        children: [
+          { id: 'navigation', size: 25 },
+          { id: 'detail', size: 46 },
+          { id: 'activity', size: 29 },
+        ],
+      },
+      designate: {},
+      fallback: 'detail',
+    },
+    locked: true,
+    tools: [{ toolId: TOOL.handles }, { toolId: TOOL.tasks }, { toolId: TOOL.release }],
+  });
   createRoot(root).render(
     <GripProvider grok={grok} context={main}>
-      <GyldConnectionProvider>
+      <GyldConnectionProvider viewerSessionId={viewerSessionId}>
         <WorkspaceMetadataProvider>
           <Workspace />
         </WorkspaceMetadataProvider>

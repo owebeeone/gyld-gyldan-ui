@@ -3,6 +3,7 @@ import {
   GyldCommandError, LIVE_HANDLE_ID, useGyldConnection, type GyldRequest,
 } from './live-connection';
 import { documentArgs, DocumentFormFields } from './document-form-fields';
+import { DocumentSections } from './document-sections';
 import { knownFailure, message, pendingEvent, pendingIds, pendingKey, savedRecordId, updatePending, uuid, type Attempt, type Receipt } from './record-save';
 import { RequirementsEditForm } from './requirements-edit-form';
 import { RecordHandles, type RecordPresence } from './record-handles';
@@ -10,6 +11,7 @@ import { LiveTaskList, projectTaskSaved } from './live-task-list';
 import { writeFolderDrag } from './folder-drag';
 import type { Location } from './links';
 import { RequirementsDocument } from './requirements-document';
+import { TaskActivity, type TaskActivityRecord, type TaskTransition } from './task-activity';
 import { Badge, Empty, View } from './ui';
 import { useWorkspaceList, useWorkspaceMetadata, useWorkspaceRead, WorkspaceList } from './workspace-views';
 import './live-records.css';
@@ -18,18 +20,16 @@ type RecordKind = 'task' | 'document';
 type Connection = ReturnType<typeof useGyldConnection>;
 type Mount = NonNullable<Connection['mount']>;
 
-interface LiveRecord extends RecordPresence {
-  id: string;
+interface LiveRecord extends RecordPresence, TaskActivityRecord {
   title: string | null;
-  revision: string;
   editable: boolean;
   instructions?: string;
-  status?: string;
   role_id?: string;
   review_required?: boolean;
   description?: string | null;
   body?: string | null;
   concept?: string;
+  sectioned?: boolean;
 }
 
 const names = {
@@ -89,7 +89,8 @@ function recordArgs(kind: RecordKind, form: HTMLFormElement, record?: LiveRecord
   return { ...attrs, ...documentArgs(data, record) };
 }
 
-function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload }: {
+function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload,
+  embedded = false, blocked = false, onDirtyChange, onLockChange }: {
   kind: RecordKind;
   mount: Mount;
   invoke: Connection['invoke'];
@@ -97,6 +98,10 @@ function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload }
   onSaved: (id: string) => void;
   onCancel: () => void;
   onReload?: () => void;
+  embedded?: boolean;
+  blocked?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onLockChange?: (locked: boolean) => void;
 }) {
   const [attempt, setAttempt] = useState<Attempt>();
   const [busy, setBusy] = useState<'save' | 'check'>();
@@ -110,9 +115,10 @@ function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload }
   useEffect(() => {
     titleInput.current?.focus();
   }, []);
+  useEffect(() => onLockChange?.(Boolean(busy) || uncertain), [busy, onLockChange, uncertain]);
 
   async function send(current: Attempt, action: 'save' | 'check') {
-    if (active.current) {
+    if (blocked || active.current) {
       return;
     }
     active.current = true;
@@ -159,7 +165,7 @@ function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (active.current) {
+    if (blocked || active.current) {
       return;
     }
     if (attempt?.uncertain) {
@@ -187,9 +193,14 @@ function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload }
   }
 
   return (
-    <form className="gyld-section gyld-record-form" aria-labelledby={heading} onSubmit={submit}>
-      <h2 id={heading}>{record ? 'Edit' : 'New'} {names[kind].singular}</h2>
-      <fieldset disabled={Boolean(busy) || uncertain}>
+    <form className={embedded ? 'gyld-task-editor-section gyld-record-form' : 'gyld-section gyld-record-form'}
+      aria-label={embedded ? 'Task title and instructions' : undefined} aria-labelledby={embedded ? undefined : heading}
+      onSubmit={submit} onChange={onDirtyChange && (event => {
+        const data = new FormData(event.currentTarget);
+        onDirtyChange(data.get('title') !== (record?.title ?? '') || data.get('instructions') !== (record?.instructions ?? ''));
+      })}>
+      {!embedded && <h2 id={heading}>{record ? 'Edit' : 'New'} {names[kind].singular}</h2>}
+      <fieldset disabled={blocked || Boolean(busy) || uncertain}>
         <label>Title<input ref={titleInput} name="title" required defaultValue={record?.title ?? ''} /></label>
         {kind === 'task' ? <>
           <label>Instructions<textarea name="instructions" rows={5} required defaultValue={record?.instructions} /></label>
@@ -212,15 +223,15 @@ function RecordForm({ kind, mount, invoke, record, onSaved, onCancel, onReload }
         {' '}Request ID <code>{attempt?.request.request_id}</code>
       </p>}
       <div className="gyld-actions">
-        <button type="submit" className="gyld-record-primary" disabled={Boolean(busy) || conflict}>
+        <button type="submit" className="gyld-record-primary" disabled={blocked || Boolean(busy) || conflict}>
           {busy === 'save' ? 'Saving…' : uncertain ? 'Retry save' : record ? 'Save changes' : `Create ${kind}`}
         </button>
-        {conflict && <button type="button" onClick={onReload}>Discard edits and reload</button>}
+        {conflict && <button type="button" disabled={blocked} onClick={onReload}>Discard edits and reload</button>}
         {uncertain && attempt
-          ? <button type="button" disabled={Boolean(busy)} onClick={() => { void send(attempt, 'check'); }}>
+          ? <button type="button" disabled={blocked || Boolean(busy)} onClick={() => { void send(attempt, 'check'); }}>
               {busy === 'check' ? 'Checking…' : 'Check save status'}
             </button>
-          : <button type="button" disabled={Boolean(busy)} onClick={onCancel}>Cancel</button>}
+          : !embedded && <button type="button" disabled={Boolean(busy)} onClick={onCancel}>Cancel</button>}
       </div>
     </form>
   );
@@ -304,6 +315,40 @@ function PendingSaves({ kind, mount, invoke, onSaved }: {
   </section>;
 }
 
+function TaskEditor({ record, mount, invoke, busy, onSaved, onClose, onReload }: {
+  record: LiveRecord;
+  mount: Mount;
+  invoke: Connection['invoke'];
+  busy: boolean;
+  onSaved: (id: string) => void;
+  onClose: () => void;
+  onReload: () => void;
+}) {
+  const heading = useId();
+  const [detailsDirty, setDetailsDirty] = useState(false);
+  const [detailsLocked, setDetailsLocked] = useState(false);
+  const [activityLocked, setActivityLocked] = useState(false);
+  const [transition, setTransition] = useState<TaskTransition>();
+  return <section className="gyld-section" aria-labelledby={heading}>
+    <h2 id={heading}>Edit task</h2>
+    {record.editable
+      ? <RecordForm key={record.revision} kind="task" {...{ mount, invoke, record, onSaved }} onCancel={onClose}
+          onReload={() => { setDetailsDirty(false); onReload(); }} embedded blocked={busy || activityLocked || Boolean(transition)}
+          onDirtyChange={setDetailsDirty} onLockChange={setDetailsLocked} />
+      : <div className="gyld-record-form gyld-task-editor-section">
+          <label>Title<input value={record.title ?? ''} readOnly /></label>
+          <label>Instructions<textarea rows={5} value={record.instructions ?? ''} readOnly /></label>
+          <p className="gyld-meta">Title and instructions are read-only.</p>
+        </div>}
+    <TaskActivity task={record} mountId={mount.mountId} disabled={busy || detailsLocked} detailsDirty={detailsDirty}
+      closingBlocked={detailsLocked} {...{ transition, setTransition, onClose }}
+      onLockChange={setActivityLocked} onReload={onReload} onStatusChange={() => {
+        onReload();
+        window.dispatchEvent(new CustomEvent(projectTaskSaved, { detail: mount.mountId }));
+      }} />
+  </section>;
+}
+
 function RecordDetails({ kind, recordId, mount, invoke, onSaved }: {
   kind: RecordKind;
   recordId: string;
@@ -312,6 +357,7 @@ function RecordDetails({ kind, recordId, mount, invoke, onSaved }: {
   onSaved: (id: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const { selectingHandle } = useGyldConnection();
   const request = useCallback((signal: AbortSignal) => invoke<LiveRecord>(
     { v: 1, op: kind === 'task' ? 'task.get' : 'document.get', args: { record_id: recordId } }, signal,
   ), [invoke, kind, recordId]);
@@ -331,6 +377,10 @@ function RecordDetails({ kind, recordId, mount, invoke, onSaved }: {
   function reload(edit: boolean) {
     setEditing(edit);
     void load();
+  }
+  if (editing && kind === 'task') {
+    return <TaskEditor {...{ record, mount, invoke }} busy={busy || selectingHandle}
+      onSaved={id => { reload(false); onSaved(id); }} onClose={() => setEditing(false)} onReload={() => reload(true)} />;
   }
   if (editing && record.editable && !busy && record.concept === 'RequirementsDocument') {
     return <RequirementsEditForm record={record} mount={mount} invoke={invoke} onClose={() => reload(false)} />;
@@ -353,6 +403,7 @@ function RecordDetails({ kind, recordId, mount, invoke, onSaved }: {
             <pre className="gyld-document-body">{record.body ?? ''}</pre>
             {record.concept === 'RequirementsDocument' && <RequirementsDocument mountId={mount.mountId}
               recordId={record.id} revision={record.revision} />}
+            {record.sectioned && <DocumentSections recordId={record.id} />}
           </>}
       <dl className="gyld-fields">
         {kind === 'task' && <>
@@ -365,8 +416,8 @@ function RecordDetails({ kind, recordId, mount, invoke, onSaved }: {
         <dt>Record ID</dt><dd><code>{record.id}</code></dd>
         <dt>Revision</dt><dd>{record.revision}</dd>
       </dl>
-      {record.editable && <div className="gyld-actions">
-        <button type="button" disabled={busy} onClick={() => setEditing(true)}>Edit {kind}</button>
+      {(kind === 'task' || record.editable) && <div className="gyld-actions">
+        <button type="button" disabled={busy || selectingHandle} onClick={() => setEditing(true)}>Edit {kind}</button>
       </div>}
     </section>
   );
@@ -393,6 +444,7 @@ function MountedRecords({ kind, mount, invoke, location, select, label, canCreat
   label?: string;
   canCreate: boolean;
 }) {
+  const { cacheRevision } = useGyldConnection();
   const [creating, setCreating] = useState(false);
   const [savedId, setSavedId] = useState<string>();
   const mounted = useRef(false);
@@ -422,7 +474,8 @@ function MountedRecords({ kind, mount, invoke, location, select, label, canCreat
 
   const { singular, plural } = names[kind];
   return (
-    <View title={plural} subtitle={label} actions={!showForm && <div className="gyld-actions">
+    <View title={plural} subtitle={showForm && kind === 'document' && label ? `Create in ${label}` : label}
+      actions={!showForm && <div className="gyld-actions">
       {location.recordId && <button type="button" onClick={() => open()}>Back to {plural.toLowerCase()}</button>}
       {canCreate && <button type="button" className="gyld-record-primary" onClick={() => setCreating(true)}>New {singular}</button>}
     </div>}>
@@ -436,7 +489,8 @@ function MountedRecords({ kind, mount, invoke, location, select, label, canCreat
         : location.recordId
           ? <>
               {savedId === location.recordId && <p role="status">Saved to Gyldan.</p>}
-              <RecordDetails key={location.recordId} kind={kind} recordId={location.recordId} mount={mount} invoke={invoke} onSaved={saved} />
+              <RecordDetails key={`${location.recordId}:${cacheRevision}`} kind={kind} recordId={location.recordId}
+                mount={mount} invoke={invoke} onSaved={saved} />
             </>
           : <>
               {kind === 'task'
@@ -456,7 +510,7 @@ export function LiveRecords({ kind, location, select }: {
 }) {
   const { mount, invoke } = useGyldConnection();
   const { metadata } = useWorkspaceMetadata();
-  const label = metadata?.project.title ?? undefined;
+  const label = (kind === 'document' ? metadata?.handle.label : metadata?.project.title) ?? undefined;
   if (!mount) {
     return <View title={names[kind].plural}>
       <Empty>Connect to Gyldan to open this tab.</Empty>

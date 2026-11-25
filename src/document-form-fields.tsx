@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import type { GyldRequest } from './live-connection';
+import { DocumentSectionFields, ExistingSectionFields } from './document-sections';
+import type { DocumentSectionDraft } from './live-stream';
 import { priorityLabel } from './requirement-priority';
 import { useWorkspaceMetadata } from './workspace-views';
 
@@ -15,6 +17,8 @@ const documentTypes = {
 type DocumentType = keyof typeof documentTypes;
 
 interface DocumentFields {
+  id?: string;
+  sectioned?: boolean;
   concept?: string;
   body?: string | null;
   description?: string | null;
@@ -55,11 +59,20 @@ export function documentArgs(data: FormData, record?: DocumentFields): GyldReque
   if (concept === 'RequirementsDocument' && !description.trim()) {
     throw new Error('Describe what the requirements are for.');
   }
+  const sectionRevision = data.get('section_revision');
+  if (record?.sectioned && typeof sectionRevision !== 'string') {
+    throw new Error('Load the current sections before saving this document.');
+  }
+  const draft = data.get('section_changes');
+  const sections = typeof draft === 'string' ? JSON.parse(draft) as DocumentSectionDraft[] : [];
   return {
     body: String(data.get('body') ?? ''),
     ...(record || description.trim() ? { description } : {}),
     ...(!record && concept && concept !== 'Document' ? { concept } : {}),
     ...(!record && concept === 'RequirementsDocument' ? { requirements: initialRequirements(data) } : {}),
+    ...(!record && sections.length ? { sections } : {}),
+    ...(record?.sectioned && sections.length && typeof sectionRevision === 'string'
+      ? { section_edit: { expected_revision: sectionRevision, items: sections } } : {}),
   };
 }
 
@@ -86,6 +99,10 @@ export function DocumentFormFields({ record }: { record?: DocumentFields }) {
     <label>{isRequirements ? 'Description' : 'Description (optional)'}
       <input name="description" required={isRequirements} defaultValue={record?.description ?? ''} />
     </label>
+    {record?.sectioned && record.id && <ExistingSectionFields recordId={record.id} />}
+    {!record && <fieldset hidden={isRequirements} disabled={isRequirements} className="gyld-new-document-sections">
+      <DocumentSectionFields />
+    </fieldset>}
     {!record && <div hidden={!isRequirements}>
       <fieldset disabled={!isRequirements}>
         <legend>Requirements</legend>

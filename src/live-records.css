@@ -45,6 +45,20 @@
 .gyld-record-form [role="alert"], .gyld-record-load-error [role="alert"] { color: var(--gyld-error); }
 .gyld-record-instructions { white-space: pre-wrap; }
 
+.gyld-record-form fieldset.gyld-new-document-sections[hidden] { display: none; }
+.gyld-document-sections { display: grid; gap: 0.75rem; min-width: 0; }
+.gyld-document-sections legend, .gyld-section-heading { font-weight: 650; }
+.gyld-section-diagram { display: grid; gap: 0.4rem; margin-block: 0.75rem; }
+.gyld-graphviz-preview { display: block; max-inline-size: 100%; block-size: auto; }
+.gyld-graphviz-error { color: var(--gyld-error); white-space: pre-wrap; }
+
+.gyld-task-editor-section { display: grid; gap: 0.65rem; min-width: 0; }
+.gyld-task-editor-section h3, .gyld-task-history p { margin: 0; }
+.gyld-task-editor-section .gyld-actions h3 { margin-inline-end: 0.3rem; }
+.gyld-task-history { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+.gyld-task-history li { display: grid; gap: 0.2rem; padding-block: 0.4rem; }
+.gyld-task-history li + li { border-block-start: 1px solid var(--gyld-line); }
+
 .gyld-view .gyld-record-primary:not(:disabled) {
   border-color: var(--gyld-action);
   background: var(--gyld-action);

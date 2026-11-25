@@ -18,6 +18,9 @@ npm run build
 npm run dev -- --port 5174
 ```
 
+For an existing ChopStitch dependency link, `npm run postsetup` installs the
+viewer’s pinned Graphviz package.
+
 Open the loopback address printed by Vite. The viewer shows a connection
 state until the gateway mounts a Gyld project.
 Open **Settings** from the Gryth launcher for theme, desktop scale, and
@@ -85,8 +88,15 @@ and applies to empty folders in the active handle.
 
 Click the current handle in the toolbar to open **Handles**, then choose a
 handle for that desktop. Gryth starts each desktop on the configured handle.
-Each desktop remembers its own choice for the running viewer session, and
-browsers in that session share the choice when viewing the same desktop.
+Opening the base viewer URL in a new tab or browser starts a private viewer
+session. Reloading the tab keeps its session. Use **Copy session link** to
+open the same session elsewhere. Tabs using that link share the active handle
+for each Gryth desktop. They connect to the project using their own access
+credentials.
+
+Graphviz DOT diagrams render as SVG in sectioned documents. **Edit document**
+shows a preview alongside the source field, and **Graphviz DOT source** shows
+the saved source in the document view.
 On a writable connection, choose **New handle** to add a named child of the
 active handle. Select **Overlay** to follow parent changes or **Copy-on-write
 (COW)** to start from the parent's view at creation. The child appears in the
@@ -100,6 +110,11 @@ checks reflect the project's requirements and recorded verifications.
 concept's direct parents. Choose **Graph view** to inspect inheritance and
 typed reference relationships. Selecting a concept brings its direct neighbors
 together and shows its parents, subtypes, and reference fields in both directions.
+For live Concepts updates on a Glade mount, set `GYLD_UI_CONCEPTS_GLADE_SHARE`
+to the watch supplier's share and `GYLD_UI_CONCEPTS_GLADE_NODE` to its node.
+The panel renders the graph as soon as the
+snapshot arrives, then applies committed schema updates and provenance on its
+own read stream. [Provision the Glade watch supplier](../gyld-gyldan-db/glade-api/README.md#call-the-api).
 Use **Show all concepts** to return to the overview. Zoom or fit the graph with
 its toolbar and drag the background to pan.
 

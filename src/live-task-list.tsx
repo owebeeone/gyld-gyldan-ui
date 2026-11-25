@@ -28,7 +28,8 @@ interface TaskPage {
 export const projectTaskSaved = 'gyld-project-task-saved';
 
 function appendTasks(previous: TaskPage, next: TaskPage): TaskPage {
-  return { tasks: [...previous.tasks, ...next.tasks], next_after: next.next_after };
+  const seen = new Set(previous.tasks.map(task => task.id));
+  return { tasks: [...previous.tasks, ...next.tasks.filter(task => !seen.has(task.id))], next_after: next.next_after };
 }
 
 export function LiveTaskList({ mount, invoke, onOpen, canFile }: {
@@ -41,9 +42,9 @@ export function LiveTaskList({ mount, invoke, onOpen, canFile }: {
   const { selectHandle, selectingHandle } = useGyldConnection();
   const [selectionError, setSelectionError] = useState<string>();
   const request = useCallback((signal: AbortSignal, after?: string) => invoke<TaskPage>({
-    v: 1, op: 'task.list', args: after ? { after } : {},
+    v: 1, op: 'task.list', args: { order: 'title', ...(after ? { after } : {}) },
   }, signal), [invoke]);
-  const { data: page, busy, error, load } = useWorkspaceRead(`${mount.mountId}:task.list`, request, appendTasks);
+  const { data: page, busy, error, load } = useWorkspaceRead(`${mount.mountId}:task.list:title`, request, appendTasks);
   const cursor = page?.next_after;
 
   useEffect(() => {

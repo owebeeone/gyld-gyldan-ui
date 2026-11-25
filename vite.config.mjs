@@ -38,6 +38,7 @@ export default defineConfig(({ command, isPreview }) => {
       // The dependency scan follows lazy imports before the dev flag is applied.
       exclude: [
         '@owebeeone/grip-react',
+        '@viz-js/viz', // Already bundled ESM, loaded only when a diagram renders.
         ...(assistance ? [] : ['@gyld-assistance/client', '@gyld-assistance/loader', '@gyld-assistance/schema']),
       ],
     },

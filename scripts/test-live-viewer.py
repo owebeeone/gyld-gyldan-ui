@@ -400,5 +400,5 @@ if __name__ == "__main__":
     print("Gryth streamed handle, task, document, and folder commands through Glade. The document marker is absent from Glade storage.")
     print("Native Shared retained both child handles, records, and receipts. The viewer showed both types after reload.")
     print("Chrome created empty folders, filed a document by drag and drop, and moved it using the form. The document and filed task survived reload.")
-    print("Two browser profiles shared handle selections per desktop. Overlay and COW writes stayed on their handles, and Desktop 5 started on Main.")
+    print("Browser profiles kept separate handle selections until joining one viewer session. Overlay and COW writes stayed on their handles, and Desktop 5 started on Main.")
     print("The live panes used project data and Gryth appearance. An unconfigured gateway showed the connection state.")

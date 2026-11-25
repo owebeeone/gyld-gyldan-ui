@@ -1,3 +1,4 @@
 /node_modules
+/src/graphviz/node_modules
 /.vite-cache
 /dist

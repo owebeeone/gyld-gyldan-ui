@@ -48,8 +48,8 @@ export function useWorkspaceRead<T>(
   request: (signal: AbortSignal, after?: string) => Promise<T>,
   append?: (previous: T, next: T) => T,
 ) {
-  const { cacheRevision } = useGyldConnection();
-  const key = queryKey && cacheRevision !== undefined ? `${cacheRevision}:${queryKey}` : undefined;
+  const { cacheRevision, viewerSessionId } = useGyldConnection();
+  const key = queryKey && cacheRevision !== undefined ? `${viewerSessionId}:${cacheRevision}:${queryKey}` : undefined;
   const cache = useContext(ReadCache);
   if (!cache) {
     throw new Error('Workspace read cache provider is missing.');
@@ -147,7 +147,7 @@ function appendPage(previous: WorkspacePage, next: WorkspacePage): WorkspacePage
   return { ...next, items: [...previous.items, ...next.items] };
 }
 
-export function useWorkspaceList(view: WorkspaceView, folderId?: string) {
+export function useWorkspaceList(view: WorkspaceView, folderId?: string, enabled = true) {
   const { invoke, mount } = useGyldConnection();
   const request = useCallback((signal: AbortSignal, after?: string) => {
     const args: GyldRequest['args'] = { view };
@@ -159,7 +159,7 @@ export function useWorkspaceList(view: WorkspaceView, folderId?: string) {
     }
     return invoke<WorkspacePage>({ v: 1, op: 'workspace.list', args }, signal);
   }, [folderId, invoke, view]);
-  const key = mount && `${mount.mountId}:workspace.list:${view}:${folderId ?? ''}`;
+  const key = enabled && mount ? `${mount.mountId}:workspace.list:${view}:${folderId ?? ''}` : undefined;
   const { data, busy, error, load } = useWorkspaceRead(key, request, appendPage);
   const cursor = data?.next_after;
   return {
@@ -173,7 +173,7 @@ export function useWorkspaceList(view: WorkspaceView, folderId?: string) {
 }
 
 export function WorkspaceList({ result, empty, renderTitle, renderActions }: {
-  result: ReturnType<typeof useWorkspaceList>;
+  result: Omit<ReturnType<typeof useWorkspaceList>, 'refresh'> & { refresh: () => void };
   empty: string;
   renderTitle?: (item: WorkspaceItem) => ReactNode;
   renderActions?: (item: WorkspaceItem) => ReactNode;
