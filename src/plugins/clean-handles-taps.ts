@@ -6,7 +6,7 @@ import { READ_PLAN, READ_RESULT, READ_REFRESH, type ReadPlan } from '../catalog-
 import { WRITE } from '../catalog-writes';
 import { editorDraft, type IndexedViewer } from '../indexed-viewer';
 import { TOOL, type ToolId } from '../tool-links';
-import { layoutHandles, type ProjectHandle } from '../handle-graph-layout';
+import { handleLinkPath, layoutHandles, type ProjectHandle } from '../handle-graph-layout';
 
 export type Mode = 'overlay' | 'cow';
 type Form = { label: string; mode: Mode; parent: string | null };
@@ -20,7 +20,12 @@ export type Intent =
 type Readout = Readonly<{
   rows: ProjectHandle[]; active?: string | null; writable: boolean; mount: string; next: boolean;
   project?: { title?: string; purpose?: string; scope?: string };
-  graph?: ReturnType<typeof layoutHandles>;
+}>;
+type GraphBounds = Readonly<{ width: number; height: number }>;
+type HandleGraph = Readonly<{
+  width: number; height: number; cardWidth: number; cardHeight: number; viewportHeight: number;
+  nodes: readonly Readonly<{ handle: ProjectHandle; x: number; y: number; parent?: string }>[];
+  links: readonly Readonly<{ parentId: string; childId: string; path: string }>[];
 }>;
 const DRAFTS = defineGrip<Readonly<Record<string, Form | undefined>>>('Gyld.Handles.Stored');
 export const HANDLE_FORM = defineGrip<Readonly<Form> | undefined>('Gyld.Handles.Draft');
@@ -28,6 +33,9 @@ export const HANDLE_REPORT = defineGrip<Readonly<Report>>('Gyld.Handles.Report',
 export const HANDLE_INTENT = defineGrip<((intent: Intent) => void) | undefined>('Gyld.Handles.Intent');
 export const HANDLE_VIEW = defineGrip<Readout | undefined>('Gyld.Handles.View');
 const HANDLE_PAGES = defineGrip<number>('Gyld.Handles.Pages', 1);
+const GRAPH_BOUNDS = defineGrip<GraphBounds>('Gyld.HandleExplorer.Bounds');
+export const HANDLE_GRAPH = defineGrip<HandleGraph | undefined>('Gyld.HandleExplorer.Graph');
+export const MEASURE_HANDLE_GRAPH = defineGrip<(bounds: GraphBounds) => void>('Gyld.HandleExplorer.Measure');
 
 export function handlesTaps(storage: IndexedViewer, tabId: string, graph: boolean) {
   const drafts = glialTap({ binder: storage.binder, decl: editorDraft, grip: DRAFTS,
@@ -35,8 +43,32 @@ export function handlesTaps(storage: IndexedViewer, tabId: string, graph: boolea
   const report = createAtomValueTap(HANDLE_REPORT, { initial: {} });
   const pages = createAtomValueTap(HANDLE_PAGES, { initial: 1 });
   const active = grok.query(CATALOG, main);
+  const bounds = createAtomValueTap(GRAPH_BOUNDS, { initial: { width: 20, height: 18 } });
   return [
     drafts as unknown as Tap, report, pages,
+    ...(graph ? [bounds, createAtomValueTap(MEASURE_HANDLE_GRAPH, { initial: next => {
+      if (!Number.isFinite(next.width) || !Number.isFinite(next.height) || next.width <= 0 || next.height <= 0) return;
+      bounds.update(previous => previous && Math.abs(previous.width - next.width) < 0.1
+        && Math.abs(previous.height - next.height) < 0.1 ? previous : Object.freeze({ ...next }));
+    } }), createFunctionTap<{ graph: typeof HANDLE_GRAPH }, { data: typeof READ_RESULT; bounds: typeof GRAPH_BOUNDS }>({
+      provides: [HANDLE_GRAPH], homeParamGrips: [READ_RESULT, GRAPH_BOUNDS],
+      compute({ getHomeParam: get }) {
+        const size = get<'bounds'>(GRAPH_BOUNDS);
+        const rows = get<'data'>(READ_RESULT)?.handles?.handles as ProjectHandle[] | undefined;
+        if (!size || !rows?.length) return new Map([[HANDLE_GRAPH, undefined]]);
+        const layout = layoutHandles(rows, Math.max(12, size.width), size.height);
+        const { width, height, cardWidth, cardHeight } = layout;
+        const nodes = layout.nodes.map(node => Object.freeze({ ...node,
+          parent: node.handle.parent_id && layout.positions.get(node.handle.parent_id)?.handle.label,
+        }));
+        const links = nodes.flatMap(({ handle }) => {
+          const path = handleLinkPath(layout, handle.id);
+          return path && handle.parent_id ? [Object.freeze({ parentId: handle.parent_id, childId: handle.id, path })] : [];
+        });
+        return new Map([[HANDLE_GRAPH, Object.freeze({ width, height, cardWidth, cardHeight, viewportHeight: size.height,
+          nodes: Object.freeze(nodes), links: Object.freeze(links) })]]);
+      },
+    })] : []),
     createFunctionTap<{ plan: typeof READ_PLAN }, { pages: typeof HANDLE_PAGES }>({
       provides: [READ_PLAN], homeParamGrips: [HANDLE_PAGES],
       compute({ getHomeParam }) {
@@ -60,7 +92,6 @@ export function handlesTaps(storage: IndexedViewer, tabId: string, graph: boolea
         const read: Readout = Object.freeze({
           rows, writable: result?.summary?.read_only === false, active: home.handle, mount,
           project: result?.summary?.project as Readout['project'], next: Boolean(result?.handles?.cursor),
-          ...(graph && rows.length ? { graph: layoutHandles(rows, 44, 20) } : {}),
         });
         const form = get<'drafts'>(DRAFTS)?.[mount];
         const choose = get<'select'>(SELECT_HANDLE);

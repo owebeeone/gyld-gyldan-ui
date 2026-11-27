@@ -1,4 +1,4 @@
-import { Desktop, DESKTOP_WINDOWS_TAP, moveTab, registerDesktopTaps, tabContextsOn } from '@grythjs/desktop';
+import { Desktop, DESKTOP_WINDOWS_TAP, moveTab, registerDesktopTaps, resizeWindow, tabContextsOn } from '@grythjs/desktop';
 import { DESKTOP_OPEN_TOOL, DESKTOP_RETARGET_TAB, DESKTOP_TAB_LINKS, grok, main, PluginRegistryTap } from '@grythjs/plugin-api';
 import { registerSettingsTaps } from '@grythjs/plugin-settings';
 import { createAtomValueTap, GripProvider } from '@owebeeone/grip-react';
@@ -6,8 +6,10 @@ import { createRoot } from 'react-dom/client';
 import { CATALOG, CATALOG_HANDLE_SCOPE, CONNECTION_STATUS, type Catalog } from '../src/catalog-connection';
 import { catalogReadTaps } from '../src/catalog-reads';
 import { openIndexedViewer } from '../src/indexed-viewer';
+import { recordNavigationTaps } from '../src/record-navigation-taps';
 import { registerCleanActivity } from '../src/plugins/clean-activity';
 import { registerCleanConcepts } from '../src/plugins/clean-concepts';
+import { registerCleanHandles } from '../src/plugins/clean-handles';
 import { registerCleanRelease } from '../src/plugins/clean-release';
 import { registerCleanSessions } from '../src/plugins/clean-sessions';
 import { TOOL } from '../src/tool-links';
@@ -22,23 +24,51 @@ const conceptRows = [
   { id: 'requirement', title: 'Requirement' },
 ];
 let streamNumber = 0;
-function testCatalog(key: string, label: string, conceptsWatch = true): Catalog {
+let dataVersion = 0;
+let handleVersion = 0;
+const workspaceEvents = new EventTarget();
+function testCatalog(key: string, label: string, conceptsWatch = true, workspaceWatch = false): Catalog {
   return {
-    key, mount: { ...mount, conceptsWatch }, handle: key,
+    key, mount: { ...mount, conceptsWatch, workspaceWatch }, handle: key,
     async invoke<T>(request) {
       calls.push([key, request]);
       if (request.op === 'workspace.get') return { project: { title: 'Proof project' }, handle: { label }, read_only: false } as T;
+      if (request.op === 'handle.list') return { handles: [
+        { id: key, label: `Workspace handle ${handleVersion}`, mode: 'mounted' },
+        { id: `${key}-child`, label: 'Child with a longer name', mode: 'cow', parent_id: key },
+        { id: `${key}-sibling`, label: 'Another branch', mode: 'overlay', parent_id: key },
+      ] } as T;
       switch (request.args.view) {
         case 'sessions': return (request.args.after
           ? { items: [{ id: 'second', title: 'Second session', task_id: 'task-b' }], next_after: null }
           : { items: [{ id: 'first', title: 'First session', description: 'Started locally', status: 'open' }], next_after: 'cursor' }) as T;
-        case 'activity': return { items: [{ id: 'output', title: 'Build results', task_id: 'task-a', document_id: 'doc-a' }] } as T;
+        case 'activity': return { items: [{ id: 'output', title: dataVersion ? `Live build ${dataVersion}` : 'Build results', task_id: 'task-a', document_id: 'doc-a' }] } as T;
         case 'release': return { items: [{ id: 'check', title: 'Validate results', status: 'verified' }] } as T;
         case 'concepts': return { items: [{ id: 'fallback', title: 'Fallback concept' }] } as T;
         default: throw new Error(`Unexpected test catalog request ${JSON.stringify(request)}`);
       }
     },
     async *watch(view, signal) {
+      if (view === 'workspace' && workspaceWatch) {
+        while (!signal.aborted) {
+          calls.push([key, 'workspace waiting']);
+          const change = await new Promise<CustomEvent | undefined>(resolve => {
+            const abort = () => {
+              workspaceEvents.removeEventListener('change', next);
+              resolve(undefined);
+            };
+            const next = (event: Event) => {
+              signal.removeEventListener('abort', abort);
+              resolve(event as CustomEvent);
+            };
+            workspaceEvents.addEventListener('change', next, { once: true });
+            signal.addEventListener('abort', abort, { once: true });
+          });
+          if (!change || signal.aborted) return;
+          yield change.detail;
+        }
+        return;
+      }
       if (view !== 'concepts') throw new Error('Expected the separate native Concepts stream');
       const version = String(++streamNumber);
       calls.push([key, 'concepts opened']);
@@ -75,6 +105,7 @@ grok.registerTap(connection);
 await catalogReadTaps(storage.pageId);
 registerCleanActivity(storage);
 registerCleanConcepts(storage);
+registerCleanHandles(storage);
 registerCleanRelease(storage);
 registerCleanSessions(storage);
 registerDesktopTaps(grok, {
@@ -82,6 +113,7 @@ registerDesktopTaps(grok, {
   tools: [{ toolId: TOOL.concepts }, { toolId: TOOL.release }],
   persistence: (ports, reset) => storage.desktop(ports, reset),
 });
+recordNavigationTaps();
 
 const open = grok.query(DESKTOP_OPEN_TOOL, main);
 const retarget = grok.query(DESKTOP_RETARGET_TAB, main);
@@ -105,6 +137,17 @@ Object.assign(window, { featureProbe: {
     catalog.set(next);
     connection.set({ status: 'ready', mount: next.mount });
   },
+  watchWorkspace() {
+    const next = testCatalog('workspace', 'Workspace', false, true);
+    scope.set(next.key);
+    catalog.set(next);
+    connection.set({ status: 'ready', mount: next.mount });
+  },
+  publishWorkspaceChange(data: boolean, handles: boolean) {
+    if (data) dataVersion++;
+    if (handles) handleVersion++;
+    workspaceEvents.dispatchEvent(new CustomEvent('change', { detail: { type: 'change', data, handles } }));
+  },
   tab(toolId: string) { return tabContextsOn(1).find(tab => tab.toolId === toolId)?.tabId; },
   sameToolCount(toolId: string) { return tabContextsOn(1).filter(tab => tab.toolId === toolId).length; },
   hasLink(toolId: string, id: string) { return links.get()?.some(tab => tab.toolId === toolId && tab.params?.recordId === id); },
@@ -117,6 +160,12 @@ Object.assign(window, { featureProbe: {
       const from = list.find(frame => frame.tabs.some(tab => tab.id === tabId))!;
       const to = list.find(frame => frame.tabs.some(tab => tab.id === toTabId))!;
       return moveTab(list, from.id, tabId, to.id);
+    });
+  },
+  resize(tabId: string, width: number, height: number) {
+    windows.get()?.update(list => {
+      const frame = list.find(window => window.tabs.some(tab => tab.id === tabId));
+      return frame ? resizeWindow(list, frame.id, width, height) : list;
     });
   },
   durable: storage.durable,

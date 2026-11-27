@@ -14,6 +14,7 @@ import { registerCleanFolders } from '../src/plugins/clean-folders';
 import { registerCleanHandles } from '../src/plugins/clean-handles';
 import { registerCleanTasks } from '../src/plugins/clean-tasks';
 import { TASK_INTENT } from '../src/plugins/clean-tasks-taps';
+import { recordNavigationTaps } from '../src/record-navigation-taps';
 import { TOOL } from '../src/tool-links';
 import { viewerToolbarTaps } from '../src/viewer-toolbar-taps';
 import { ViewerToolbar } from '../src/viewer-toolbar';
@@ -22,6 +23,7 @@ import '../src/viewer.css';
 const id = {
   a: 'aaaa0000-0000-4000-9000-000000000000', b: 'bbbb0000-0000-4000-9000-000000000000',
   folder: 'fe000000-0000-4000-9000-000000000000', role: '1a000000-0000-4000-9000-000000000000',
+  folderParent: 'fe100000-0000-4000-9000-000000000000', folderChild: 'fe200000-0000-4000-9000-000000000000',
   handle: 'f0000000-0000-4000-9000-000000000000', document: 'd0000000-0000-4000-9000-000000000000',
 };
 const mount = { mountId: 'test-mount', label: 'Fixture mount', roles: [{ id: id.role, label: 'Engineer' }], requiresToken: false, workspaceWatch: true };
@@ -77,7 +79,11 @@ function forHandle(handle: string | null, credential = 'fixture-primary'): Catal
       }
       if (request.op === 'workspace.list' && request.args.view === 'folders') {
         if (!request.args.folder_id) return { items: [{ id: id.folder, title: 'Board', kind: 'folder', parent_ids: [],
-          folder_counts: [{ count: 2, label: 'Tasks' }] }] } as T;
+          folder_counts: [{ count: 2, label: 'Tasks' }] },
+          { id: id.folderParent, title: 'Archive', kind: 'folder', parent_ids: [] },
+          { id: id.folderChild, title: 'Shared review', kind: 'folder', parent_ids: [id.folderParent, id.folder, id.folder] },
+        ] } as T;
+        if (request.args.folder_id === id.folderChild) return { folder_title: 'Shared review', items: [] } as T;
         const prefix = handle ? 'Child ' : '';
         const alpha = { id: id.a, title: prefix + 'Alpha filed', kind: 'task' };
         if (request.args.after) {
@@ -181,6 +187,7 @@ registerDesktopTaps(grok, {
   persistence: storage.desktop,
 });
 folderNavigationTaps();
+recordNavigationTaps();
 viewerToolbarTaps();
 const open = grok.query(DESKTOP_OPEN_TOOL, main);
 const retarget = grok.query(DESKTOP_RETARGET_TAB, main);

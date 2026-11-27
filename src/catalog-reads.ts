@@ -1,10 +1,17 @@
 import { defineGrip, grok } from '@grythjs/plugin-api';
 import { createAtomValueTap, createAsyncStreamMultiTap, createAsyncValueTap, createFunctionTap, type AsyncRequestState, type AsyncTapController, type DestinationParams } from '@owebeeone/grip-react';
 import { CATALOG, type Catalog } from './catalog-connection';
+import { CATALOG_COMMIT } from './catalog-writes';
 import { GyldCommandError, type GyldRequest } from './live-stream';
 import { currentSnapshot, openReadSnapshots, type ReadSnapshot } from './catalog-snapshots';
 
-export type ReadPlan = Record<string, { request: Omit<GyldRequest, 'v' | 'request_id'>; pages?: number | 'all'; rows?: string; when?: { result: string; field: string; value: string | boolean } }>;
+export type ReadPlan = Record<string, {
+  request: Omit<GyldRequest, 'v' | 'request_id'>;
+  pages?: number | 'all';
+  rows?: string;
+  when?: { result: string; field: string; value: string | boolean };
+  argsFrom?: Record<string, { result: string; field: string }>;
+}>;
 export type CatalogData = Readonly<Record<string, Record<string, unknown>>>;
 export const READ_PLAN = defineGrip<ReadPlan>('Gyld.Catalog.ReadPlan');
 export const READ_RESULT = defineGrip<CatalogData | undefined>('Gyld.Catalog.ReadResult');
@@ -31,12 +38,11 @@ export async function catalogReadTaps(pageId: string) {
   grok.registerTap(createAsyncStreamMultiTap({
     provides: [CHANGED],
     destinationParamGrips: [CATALOG],
-    requestKeyOf: p => p.get(CATALOG)?.key,
+    requestKeyOf: p => p.get(CATALOG)?.mount.workspaceWatch ? p.get(CATALOG)?.key : undefined,
     async *subscribe(p, signal) {
       const catalog = p.get(CATALOG)!;
       let handles = 0;
-      let sequence = ++catalogVersion;
-      if (!catalog.mount.workspaceWatch) { yield { scope: catalog.key, sequence, handles }; return; }
+      let sequence = 0;
       for await (const event of catalog.watch('workspace', signal)) {
         if (event.type !== 'change') continue;
         if (event.handles === true) handles++;
@@ -52,26 +58,23 @@ export async function catalogReadTaps(pageId: string) {
     const plan = p.get(READ_PLAN);
     const catalog = p.get(CATALOG);
     const change = p.get(CHANGED);
-    if (!catalog || !plan || !change || change.scope !== catalog.key) return undefined;
+    const commit = p.get(CATALOG_COMMIT);
+    if (!catalog || !plan) return undefined;
+    const current = change?.scope === catalog.key ? change : undefined;
     const includesHandles = Object.values(plan).some(spec => spec.request.op === 'handle.list');
-    return planKey(catalog.key, plan) + '\n' + JSON.stringify([change.sequence, includesHandles ? change.handles : null]);
+    return planKey(catalog.key, plan) + '\n' + JSON.stringify([current?.sequence ?? 0, includesHandles ? current?.handles ?? 0 : null,
+      commit?.scope === catalog.key ? commit.sequence : 0]);
   };
   grok.registerTap(createAsyncValueTap({
     provides: READ_PAYLOAD, stateGrip: READ_STATUS, controllerGrip: READ_REFRESH,
     cacheTtlMs: 60_000, keepStaleDataOnTransition: true,
-    destinationParamGrips: [READ_PLAN, CATALOG, CHANGED],
+    destinationParamGrips: [READ_PLAN, CATALOG, CHANGED, CATALOG_COMMIT],
     requestKeyOf: readKey,
     async fetcher(p, signal) {
       const catalog = p.get(CATALOG)!;
       const plan = p.get(READ_PLAN)!;
-      const result: Record<string, Record<string, unknown>> = {};
-      for (const [name, spec] of Object.entries(plan)) {
-        const gate = spec.when;
-        if (gate && result[gate.result]?.[gate.field] !== gate.value) continue;
-        result[name] = await readPages(catalog, spec, signal);
-      }
+      const data = await readCatalogPlan(catalog, plan, signal);
       signal.throwIfAborted();
-      const data = freeze(result);
       if (snapshots && catalog.snapshotScope !== undefined) {
         const key = planKey(catalog.snapshotScope, plan);
         saved.set(snapshots.save({ key, data, savedAt: Date.now() }));
@@ -152,29 +155,70 @@ export async function catalogReadTaps(pageId: string) {
 
 function planKey(scope: string, plan: ReadPlan) {
   return JSON.stringify([scope, Object.entries(plan).map(([name, spec]) => [name, spec.request.op,
-    Object.entries(spec.request.args).sort(([a], [b]) => a.localeCompare(b)), spec.pages, spec.rows, spec.when])]);
+    Object.entries(spec.request.args).sort(([a], [b]) => a.localeCompare(b)), spec.pages, spec.rows, spec.when,
+    ...(spec.argsFrom ? [Object.entries(spec.argsFrom).sort(([a], [b]) => a.localeCompare(b))] : [])])]);
+}
+
+export async function readCatalogPlan(catalog: Catalog, plan: ReadPlan, signal = new AbortController().signal): Promise<CatalogData> {
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [name, spec] of Object.entries(plan)) {
+    signal.throwIfAborted();
+    const gate = spec.when;
+    if (gate && result[gate.result]?.[gate.field] !== gate.value) continue;
+    const args = { ...spec.request.args };
+    for (const [arg, source] of Object.entries(spec.argsFrom ?? {})) {
+      const value = result[source.result]?.[source.field];
+      if (typeof value !== 'string' || !value.trim()) throw new Error('Gyldan omitted a document revision.');
+      args[arg] = value;
+    }
+    result[name] = await readPages(catalog, { ...spec, request: { ...spec.request, args } }, signal);
+  }
+  signal.throwIfAborted();
+  return freeze(result);
 }
 
 async function readPages(catalog: Catalog, spec: ReadPlan[string], signal: AbortSignal) {
   const { request, rows, pages } = spec;
   const key = request.op === 'handle.list' ? 'cursor' : 'next_after';
   const first = await read(catalog, { v: 1, ...request }, signal);
+  const revisionField = request.op === 'document.sections' ? 'revision' : request.op === 'document.requirements' ? 'document_revision' : undefined;
+  const revision = revisionField === undefined ? undefined : first[revisionField];
+  if (request.args.expected_revision !== undefined && revisionField && revision !== request.args.expected_revision) {
+    throw new Error('The document changed while loading.');
+  }
+  const requirementIds = new Set<string>();
+  if (request.op === 'document.requirements') validateRequirementPage(first, requirementIds);
   let cursor = first[key];
   if (!rows || typeof cursor !== 'string' || pages === undefined || pages === 1) return first;
   const records = [...(first[rows] as Array<unknown> ?? [])];
   const seen = new Set<string>();
-  const revisionField = request.op === 'document.sections' ? 'revision' : request.op === 'document.requirements' ? 'document_revision' : undefined;
-  const revision = revisionField === undefined ? undefined : first[revisionField];
   for (let page = 1; cursor && typeof cursor === 'string' && (pages === 'all' || page < pages); page++) {
     if (seen.has(cursor)) throw new Error('Gyldan repeated a page.');
     seen.add(cursor);
     const args = { ...request.args, after: cursor, ...(typeof revision === 'string' ? { expected_revision: revision } : {}) };
     const next = await read(catalog, { v: 1, op: request.op, args }, signal);
     if (revisionField && revision !== next[revisionField]) throw new Error('The document changed while loading.');
+    if (request.op === 'document.requirements') validateRequirementPage(next, requirementIds);
     records.push(...(next[rows] as Array<unknown> ?? []));
     cursor = next[key];
   }
   return { ...first, [rows]: records, [key]: cursor };
+}
+
+function validateRequirementPage(page: Record<string, unknown>, ids: Set<string>) {
+  const { document_revision: revision, items, next_after: cursor } = page;
+  const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+  if (typeof revision !== 'string' || !revision.trim() || !Array.isArray(items)
+      || (cursor !== null && !isId(cursor))) {
+    throw new Error('Gyldan returned an incomplete requirements page.');
+  }
+  for (const item of items) {
+    if (!isId(item?.id) || ids.has(item.id.toLowerCase()) || typeof item.revision !== 'string' || !item.revision.trim()
+        || ['statement', 'acceptance_criteria', 'priority'].some(field => item[field] !== null && typeof item[field] !== 'string')) {
+      throw new Error('Gyldan returned an incomplete requirement revision.');
+    }
+    ids.add(item.id.toLowerCase());
+  }
 }
 
 async function read(catalog: Catalog, request: GyldRequest, signal: AbortSignal) {

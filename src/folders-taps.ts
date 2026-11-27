@@ -1,4 +1,5 @@
 import { defineGrip, DESKTOP_OPEN_TOOL } from '@grythjs/plugin-api';
+import { OPEN_RECORD_LINK } from './record-navigation-taps';
 import { createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
 import { CATALOG } from './catalog-connection';
@@ -16,6 +17,12 @@ export type Item = RecordPresence & { id: string; title?: string; kind?: string;
   parent_ids?: string[]; folder_counts?: Array<{ label: string; count: number }> };
 type Form = { source?: string; mode: 'create' | 'remove' | 'move'; id?: string; title?: string; name: string; into: string; entry: string };
 type Payload = Pick<DataTransfer, 'getData'>;
+type Menu = { id: string; x: number; y: number };
+type FolderNode = { item: Item; title: string; parents: string[]; x: number; y: number; height: number; depth: number };
+type FolderGraph = {
+  width: number; height: number; nodes: FolderNode[];
+  edges: Array<{ parent: string; child: string; path: string }>;
+};
 export type FolderIntent =
   | { kind: 'open'; item: Item }
   | { kind: 'type'; id: string; type: string; height: number; content: number; covered: boolean }
@@ -23,21 +30,25 @@ export type FolderIntent =
   | { kind: 'input'; name: 'name' | 'into' | 'entry'; value: string }
   | { kind: 'back' | 'more' | 'submit' | 'cancel' }
   | { kind: 'drop'; into: string; payload: Payload }
-  | { kind: 'hover'; id?: string };
+  | { kind: 'hover'; id?: string }
+  | { kind: 'menu'; target: Menu }
+  | { kind: 'dismiss-menu'; id: string };
 
 export const FOLDER_INTENT = defineGrip<((intent: FolderIntent) => void) | undefined>('Gyld.Folders.Intent');
 export const FOLDER_REPORT = defineGrip<Readonly<{ busy?: boolean; error?: string; message?: string }>>('Gyld.Folders.Report', {});
 export const FOLDER_DROP = defineGrip<string | undefined>('Gyld.Folders.Drop');
+// The Explorer's menu is local to the mounted tab and catalog destination.
+const FOLDER_MENU = defineGrip<(Menu & { key: string }) | undefined>('Gyld.Folders.Menu');
 const FOLDER_DRAFTS = defineGrip<Readonly<Record<string, Form | undefined>>>('Gyld.Folders.Stored');
 const FOLDER_PAGES = defineGrip<number>('Gyld.Folders.Pages', 1);
 export const FOLDER_VIEW = defineGrip<Readonly<{
   id?: string; mountId: string; writable: boolean; folderType?: string; title: string; subtitle?: string; form?: Form;
-  items?: Item[]; next: boolean; graph?: Array<{ item: Item; depth: number }>;
+  items?: Item[]; next: boolean; graph?: FolderGraph; menu?: Menu;
 }> | undefined>('Gyld.Folders.View');
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const openItemTools: Record<string, string> = {
-  task: TOOL.tasks, document: TOOL.documents, session: TOOL.sessions, folder: TOOL.folders, handle: TOOL.handles,
+  session: TOOL.sessions, folder: TOOL.folders, handle: TOOL.handles,
 };
 
 export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: FolderPane) {
@@ -46,8 +57,9 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
   const report = createAtomValueTap(FOLDER_REPORT, { initial: {} });
   const pages = createAtomValueTap(FOLDER_PAGES, { initial: 1 });
   const drop = createAtomValueTap(FOLDER_DROP);
+  const menu = createAtomValueTap(FOLDER_MENU);
   return [
-    drafts as unknown as Tap, report, pages, drop,
+    drafts as unknown as Tap, report, pages, drop, menu,
     createFunctionTap<{ plan: typeof READ_PLAN }, { catalog: typeof CATALOG; location: typeof LOCATION; pages: typeof FOLDER_PAGES }>({
       provides: [READ_PLAN], homeParamGrips: [CATALOG, LOCATION, FOLDER_PAGES],
       compute({ getHomeParam: home }) {
@@ -68,11 +80,12 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
     createFunctionTap<{ view: typeof FOLDER_VIEW; intent: typeof FOLDER_INTENT }, {
       catalog: typeof CATALOG; location: typeof LOCATION; local: typeof LOCATION_MODIFIER; result: typeof READ_RESULT;
       drafts: typeof FOLDER_DRAFTS; write: typeof WRITE; refresh: typeof READ_REFRESH; open: typeof DESKTOP_OPEN_TOOL;
-      opening: typeof OPEN_FOLDER; results: typeof OPEN_FOLDER_RESULTS;
+      record: typeof OPEN_RECORD_LINK;
+      opening: typeof OPEN_FOLDER; results: typeof OPEN_FOLDER_RESULTS; menu: typeof FOLDER_MENU;
     }>({
       provides: [FOLDER_VIEW, FOLDER_INTENT],
       homeParamGrips: [CATALOG, LOCATION, LOCATION_MODIFIER, READ_RESULT, FOLDER_DRAFTS, WRITE, READ_REFRESH,
-        DESKTOP_OPEN_TOOL, OPEN_FOLDER, OPEN_FOLDER_RESULTS],
+        DESKTOP_OPEN_TOOL, OPEN_RECORD_LINK, OPEN_FOLDER, OPEN_FOLDER_RESULTS, FOLDER_MENU],
       compute({ getHomeParam: home }) {
         const scope = home<'catalog'>(CATALOG);
         if (!scope) return new Map<typeof FOLDER_VIEW | typeof FOLDER_INTENT, undefined>([[FOLDER_VIEW, undefined], [FOLDER_INTENT, undefined]]);
@@ -102,13 +115,26 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
         };
         const dispatch = (intent: FolderIntent) => {
           if (intent.kind === 'hover') { drop.set(intent.id); return; }
+          if (intent.kind === 'dismiss-menu') {
+            const current = menu.get();
+            if (current?.key === scope.key && current.id === intent.id) menu.set(undefined);
+            return;
+          }
           if (report.get()?.busy) return;
           report.set({});
+          if (intent.kind === 'menu') {
+            if (pane === 'explorer' && items?.some(item => item.id === intent.target.id)) {
+              menu.set({ ...intent.target, key: scope.key });
+            }
+            return;
+          }
           if (intent.kind === 'open') {
             const item = intent.item;
             if (item.kind === 'folder') {
               if (pane === 'list') navigate(item.id);
               else home<'opening'>(OPEN_FOLDER)?.({ mountId, recordId: item.id, sourceTabId: tabId });
+            } else if (item.kind === 'task' || item.kind === 'document') {
+              home<'record'>(OPEN_RECORD_LINK)?.({ toolId: item.kind === 'task' ? TOOL.taskRecord : TOOL.documentRecord, recordId: item.id });
             } else {
               const toolId = openItemTools[item.kind ?? ''];
               if (toolId) home<'open'>(DESKTOP_OPEN_TOOL)?.({ toolId, params: { mountId, recordId: item.id } });
@@ -154,11 +180,13 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
             report.set({ message: 'Saved to Gyldan.' });
           }).catch(error => report.set({ error: error instanceof Error ? error.message : String(error) }));
         };
+        const activeMenu = home<'menu'>(FOLDER_MENU);
         const state = Object.freeze({
           id, mountId, writable, folderType, title,
           subtitle: (data?.summary?.handle as { label?: string } | undefined)?.label ?? scope.mount.label,
           items, next: Boolean(page?.next_after), form: form && Object.freeze({ ...form }),
-          ...(pane === 'explorer' && items ? { graph: arrangeFolders(items) } : {}),
+          ...(pane === 'explorer' && items ? { graph: layoutFolders(items) } : {}),
+          menu: activeMenu?.key === scope.key && items?.some(item => item.id === activeMenu.id) ? activeMenu : undefined,
         });
         return new Map<typeof FOLDER_VIEW | typeof FOLDER_INTENT, typeof state | typeof dispatch>(
           [[FOLDER_VIEW, state], [FOLDER_INTENT, dispatch]],
@@ -180,18 +208,82 @@ function dragSource(payload: Payload, mountId: string) {
   } catch { /* Ignore unrelated drag data. */ }
 }
 
-function arrangeFolders(rows: Item[]) {
-  const graph: Array<{ item: Item; depth: number }> = [];
-  const visited = new Set<string>();
-  const ids = new Set(rows.map(row => row.id));
-  const sorted = [...rows].sort((a, b) => (a.title ?? '').localeCompare(b.title ?? ''));
-  function place(item: Item, depth: number) {
-    if (visited.has(item.id)) return;
-    visited.add(item.id);
-    graph.push({ item, depth });
-    for (const child of sorted) if (child.parent_ids?.includes(item.id)) place(child, depth + 1);
+const column = 14;
+const rowGap = 3;
+const padding = 1.5;
+const cardHeight = 4;
+const countHeight = 1.2;
+
+function layoutFolders(rows: Item[]): FolderGraph {
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const title = (item: Item) => item.title || 'Untitled folder';
+  const ordered = [...byId.values()].sort((a, b) => title(a).localeCompare(title(b)) || a.id.localeCompare(b.id));
+  const links = new Map<string, string[]>();
+  const children = new Map<string, Item[]>();
+  const remaining = new Map<string, number>();
+  for (const item of ordered) {
+    const parents = [...new Set(item.parent_ids)].filter(id => byId.has(id));
+    links.set(item.id, parents);
+    remaining.set(item.id, parents.length);
+    for (const parent of parents) {
+      const group = children.get(parent) ?? [];
+      group.push(item);
+      children.set(parent, group);
+    }
   }
-  for (const row of sorted) if (!row.parent_ids?.some(id => ids.has(id))) place(row, 0);
-  for (const row of sorted) place(row, 0);
-  return graph;
+
+  const levels: Item[][] = [];
+  const depth = new Map<string, number>();
+  const queue = ordered.filter(item => remaining.get(item.id) === 0);
+  const placed = new Set<string>();
+  let firstUnplaced = 0;
+  for (let index = 0; index < ordered.length; index++) {
+    if (index === queue.length) {
+      // Keep cyclic records and their relationships visible in historical catalogs.
+      while (placed.has(ordered[firstUnplaced].id)) firstUnplaced++;
+      queue.push(ordered[firstUnplaced]);
+    }
+    const item = queue[index];
+    const row = depth.get(item.id) ?? 0;
+    (levels[row] ??= []).push(item);
+    placed.add(item.id);
+    for (const child of children.get(item.id) ?? []) {
+      if (placed.has(child.id)) continue;
+      depth.set(child.id, Math.max(row + 1, depth.get(child.id) ?? 0));
+      const count = remaining.get(child.id)! - 1;
+      remaining.set(child.id, count);
+      if (count === 0) queue.push(child);
+    }
+  }
+
+  const columns = levels.reduce((count, level) => Math.max(count, level.length), 1);
+  const width = columns * column + 2 * padding;
+  let y = padding;
+  const nodes: FolderNode[] = [];
+  for (const [row, level] of levels.entries()) {
+    let tallest = cardHeight;
+    for (const [index, item] of level.entries()) {
+      const height = cardHeight + (item.folder_counts?.length ?? 0) * countHeight + (item.present_in?.length ? 2 : 0);
+      nodes.push({ item, title: title(item), parents: links.get(item.id)!.map(id => title(byId.get(id)!)),
+        x: (width - level.length * column) / 2 + (index + 0.5) * column, y, height, depth: row });
+      tallest = Math.max(tallest, height);
+    }
+    y += tallest + rowGap;
+  }
+  const positions = new Map(nodes.map(node => [node.item.id, node]));
+  const edges = nodes.flatMap(child => links.get(child.item.id)!.map(id => {
+    const parent = positions.get(id)!;
+    return { parent: id, child: child.item.id, path: folderEdge(parent, child, width) };
+  }));
+  return { width, height: Math.max(9, y - rowGap + padding), nodes, edges };
+}
+
+function folderEdge(parent: FolderNode, child: FolderNode, width: number) {
+  const start = parent.y + parent.height;
+  if (child.depth === parent.depth + 1) {
+    const middle = (start + child.y) / 2;
+    return `M ${parent.x},${start} C ${parent.x},${middle} ${child.x},${middle} ${child.x},${child.y}`;
+  }
+  const gutter = width - padding / 2;
+  return `M ${parent.x},${start} V ${start + 0.75} H ${gutter} V ${child.y - 0.75} H ${child.x} V ${child.y}`;
 }

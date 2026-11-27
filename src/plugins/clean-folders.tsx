@@ -1,12 +1,14 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
-import type { DragEvent, MouseEvent } from 'react';
-import { folderTabTaps, FOLDER_INTENT, FOLDER_VIEW, FOLDER_REPORT, FOLDER_DROP, type FolderPane, type Item } from '../folders-taps';
+import { useId, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { folderTabTaps, FOLDER_INTENT, FOLDER_VIEW, FOLDER_REPORT, FOLDER_DROP, type FolderIntent, type FolderPane, type Item } from '../folders-taps';
 import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
 import { locationLink, TOOL } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { RecordHandles } from '../record-handles';
 import { hasFolderDrag, writeFolderDrag } from '../folder-drag';
+import '../handle-explorer.css';
+import '../graph-menu.css';
 import './folders.css';
 
 export const FOLDERS_PLUGIN = defineGrip<GrythPlugin>('Gyld.Folders.Plugin');
@@ -35,9 +37,12 @@ function Folders({ pane }: { pane: FolderPane }) {
   const hover = useGrip(FOLDER_DROP);
   const read = useGrip(READ_STATUS)?.state;
   const refresh = useGrip(READ_REFRESH);
+  const menuId = useId();
   if (!view || !intent) return <section className="gyld-view"><h2>Folders</h2><p>Connect to Gyldan to view folders.</p></section>;
   const { id, mountId, form, title, items, writable } = view;
   const locked = Boolean(report?.busy);
+  const graph = view.graph;
+  const menuNode = view.menu && graph?.nodes.find(node => node.item.id === view.menu?.id);
   function drops(folder?: string) {
     return {
       'data-folder-drop-target': writable ? folder : undefined,
@@ -61,6 +66,14 @@ function Folders({ pane }: { pane: FolderPane }) {
     };
   }
   function open(item: Item) { intent?.({ kind: 'open', item }); }
+  function showMenu(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLButtonElement>, item: Item) {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = 'clientX' in event && (event.clientX || event.clientY)
+      ? { x: event.clientX, y: event.clientY } : { x: rect.left, y: rect.bottom };
+    intent?.({ kind: 'menu', target: { id: item.id, ...position } });
+  }
   function actions(item: Item) {
     return writable && item.kind === 'folder' && <div className="gyld-actions">
       <button disabled={locked} onClick={() => intent?.({ kind: 'form', mode: 'create', id: item.id, title: item.title })}>Create subfolder</button>
@@ -96,19 +109,37 @@ function Folders({ pane }: { pane: FolderPane }) {
       {pane === 'results' && !view.folderType ? <p>Choose a type in Folder Explorer to see its entries.</p>
         : !items ? <p role="status">Loading folders from Gyldan…</p>
         : !items.length ? <p>{view.folderType ? `This folder has no visible ${view.folderType.toLowerCase()}.` : 'This handle has no project folders.'}</p>
-        : pane === 'explorer' ? <ul className="gyld-list gyld-folder-graph" aria-label="Folder hierarchy">
-          {view.graph?.map(({ item, depth }) => <li key={item.id} className="gyld-row" {...drops(item.id)}
-            style={{ marginInlineStart: Math.min(depth, 8) + 'rem' }}>
-            <div className="gyld-row-main">
-              <button onClick={() => open(item)} data-folder-id={item.id}>{item.title ?? 'Untitled folder'}</button>
-              <RecordHandles record={item} />
-              <div className="gyld-actions">{item.folder_counts?.map(count => <button
-                type="button" key={count.label} onClick={event => intent({ kind: 'type', id: item.id, type: count.label, ...measure(event) })}>
-                {count.count} {count.label}</button>)}</div>
-            </div>
-            {actions(item)}
-          </li>)}
-        </ul> : <ul className="gyld-list" aria-label={title} {...drops(pane === 'list' ? id : undefined)}>
+        : pane === 'explorer' && graph ? <section className="gyld-handle-graph gyld-folder-graph" aria-label="Project folder graph" tabIndex={0}>
+          <div className="gyld-handle-graph-canvas" style={{ width: `${graph.width}em`, height: `${graph.height}em` }}>
+            <svg className="gyld-handle-graph-links" viewBox={`0 0 ${graph.width} ${graph.height}`} aria-hidden="true">
+              {graph.edges.map(edge => <path key={JSON.stringify([edge.parent, edge.child])} data-parent-id={edge.parent}
+                data-child-id={edge.child} d={edge.path} />)}
+            </svg>
+            <ul className="gyld-handle-graph-nodes">
+              {graph.nodes.map(({ item, title: label, parents, x, y, height }) => <li key={item.id} {...drops(item.id)}
+                style={{ left: `${x}em`, top: `${y}em`, blockSize: `${height}em` }}
+                onContextMenu={event => showMenu(event, item)}>
+                <button type="button" className="gyld-folder-open" title={label} data-folder-id={item.id}
+                  aria-description={parents.length ? `Inside ${parents.join(', ')}.` : undefined}
+                  aria-haspopup="menu" aria-expanded={view.menu?.id === item.id}
+                  aria-controls={view.menu?.id === item.id ? menuId : undefined} aria-keyshortcuts="Shift+F10 ContextMenu"
+                  onClick={() => open(item)} onKeyDown={event => {
+                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showMenu(event, item);
+                  }}><strong>{label}</strong></button>
+                <RecordHandles record={item} />
+                {Boolean(item.folder_counts?.length) && <div className="gyld-folder-content-counts">
+                  {item.folder_counts?.map(count => <button className="gyld-folder-type" data-folder-content-count type="button"
+                    key={count.label} disabled={locked} title={`${count.count} ${count.label}`}
+                    aria-label={`Open ${count.label} in ${label}`}
+                    onClick={event => intent({ kind: 'type', id: item.id, type: count.label, ...measure(event) })}>
+                    <b>{count.count}</b>{' '}<span>{count.label}</span></button>)}
+                </div>}
+              </li>)}
+            </ul>
+          </div>
+          {view.menu && menuNode && <FolderMenu key={menuNode.item.id} id={menuId} x={view.menu.x} y={view.menu.y} title={menuNode.title}
+            writable={writable} locked={locked} item={menuNode.item} dispatch={intent} />}
+        </section> : <ul className="gyld-list" aria-label={title} {...drops(pane === 'list' ? id : undefined)}>
           {items.map(item => <li className="gyld-row" key={item.id} {...drops(item.kind === 'folder' ? item.id : undefined)}>
             <div className="gyld-row-main">
               <button draggable={writable} onDragStart={event => writeFolderDrag(event, mountId, item.id, id)}
@@ -125,6 +156,59 @@ function Folders({ pane }: { pane: FolderPane }) {
         onClick={() => intent({ kind: 'form', mode: 'move', id })}>Add record to folder</button>}
     </div>
   </section>;
+}
+
+function FolderMenu({ id, item, title, x, y, writable, locked, dispatch }: {
+  id: string; item: Item; title: string; x: number; y: number; writable: boolean; locked: boolean;
+  dispatch: (intent: FolderIntent) => void;
+}) {
+  const dismiss = () => dispatch({ kind: 'dismiss-menu', id: item.id });
+  function close(menu: HTMLDivElement) {
+    menu.hidePopover();
+    dismiss();
+    menu.closest('.gyld-folder-graph')?.querySelector<HTMLButtonElement>(`[data-folder-id="${CSS.escape(item.id)}"]`)
+      ?.focus({ preventScroll: true });
+  }
+  function choose(event: MouseEvent<HTMLButtonElement>, action: FolderIntent) {
+    const menu = event.currentTarget.closest<HTMLDivElement>('[role="menu"]');
+    if (menu) close(menu);
+    dispatch(action);
+  }
+  return <div id={id} className="gyld-graph-menu" popover="auto" role="menu" aria-label={`Actions for ${title}`}
+    ref={menu => {
+      if (!menu) return;
+      const opening = !menu.matches(':popover-open');
+      if (opening) menu.showPopover();
+      const { width, height } = menu.getBoundingClientRect();
+      const zoom = menu.currentCSSZoom || 1;
+      menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - width - 4)) / zoom}px`;
+      menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - height - 4)) / zoom}px`;
+      if (opening) menu.querySelector('button')?.focus({ preventScroll: true });
+    }} onToggle={event => { if (event.newState === 'closed') dismiss(); }} onKeyDown={event => {
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        event.stopPropagation();
+        if (event.key === 'Escape') event.preventDefault();
+        close(event.currentTarget);
+        return;
+      }
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      if (!buttons.length) return;
+      const index = buttons.findIndex(button => button === event.target);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+        : (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[next].focus();
+    }}>
+    <button type="button" role="menuitem" tabIndex={-1} onClick={event => choose(event, { kind: 'open', item })}>Open folder</button>
+    {writable && <>
+      <button type="button" role="menuitem" tabIndex={-1} disabled={locked}
+        onClick={event => choose(event, { kind: 'form', mode: 'create', id: item.id, title })}>Create subfolder</button>
+      <button type="button" role="menuitem" tabIndex={-1} disabled={locked}
+        onClick={event => choose(event, { kind: 'form', mode: 'remove', id: item.id, title })}>Remove folder</button>
+    </>}
+  </div>;
 }
 
 function measure(event: MouseEvent<HTMLButtonElement>) {

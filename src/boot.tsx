@@ -10,6 +10,7 @@ import { catalogReadTaps } from './catalog-reads';
 import { catalogWriteTaps } from './catalog-writes';
 import { folderNavigationTaps } from './folder-navigation-taps';
 import { openIndexedViewer } from './indexed-viewer';
+import { recordNavigationTaps } from './record-navigation-taps';
 import { registerCleanActivity } from './plugins/clean-activity';
 import { registerCleanConcepts } from './plugins/clean-concepts';
 import { registerCleanDocuments } from './plugins/clean-documents';
@@ -58,6 +59,7 @@ export async function boot(root: HTMLElement) {
   connectionTaps(sessionId, pageId);
   await catalogReadTaps(pageId);
   catalogWriteTaps(storage);
+  recordNavigationTaps();
   folderNavigationTaps();
   viewerToolbarTaps();
   let Inspection: ComponentType | undefined;

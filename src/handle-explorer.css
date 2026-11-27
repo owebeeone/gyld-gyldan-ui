@@ -13,6 +13,64 @@
   outline-offset: 2px;
 }
 
+.gyld-responsive-handle-graph {
+  max-block-size: none;
+  scrollbar-gutter: stable;
+}
+
+.gyld-responsive-handle-graph .gyld-handle-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0.35em;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.55em;
+  background: var(--gyld-paper);
+}
+
+.gyld-responsive-handle-graph .gyld-handle-card[data-active="true"] {
+  border-color: var(--gyld-accent);
+  box-shadow: inset 0.2em 0 var(--gyld-accent);
+  background: var(--gyld-selection);
+}
+
+.gyld-view .gyld-responsive-handle-graph .gyld-handle-card button {
+  display: block;
+  block-size: auto;
+  min-block-size: 0;
+  padding: 0.1em 0.35em;
+  box-shadow: none;
+}
+
+.gyld-view .gyld-responsive-handle-graph .gyld-handle-open {
+  flex: 1;
+  overflow: hidden;
+  text-align: start;
+  border: 0;
+  background: transparent;
+}
+
+.gyld-responsive-handle-graph .gyld-handle-open :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gyld-responsive-handle-graph .gyld-handle-open strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.15;
+  white-space: normal;
+}
+
+.gyld-responsive-handle-graph .gyld-handle-create {
+  align-self: start;
+  inline-size: auto;
+}
+
 .gyld-handle-graph-canvas {
   position: relative;
   margin-inline: auto;

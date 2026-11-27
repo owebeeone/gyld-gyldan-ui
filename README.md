@@ -53,9 +53,11 @@ values such as
 `[{"id":"ROLE_UUID","label":"Builder"}]`.
 
 **Open live Tasks** and **Open live Documents** list project records from the
-current desktop's active handle. Choose a record by title or use its UUID. Use **New live task** or
-**New live document** to create a record. The details view offers editing
-where the supplier permits it and shows the committed revision.
+current desktop's active handle. Choose a record by title or UUID to open its
+viewer and editor in a separate pane. Reopening a record on the same handle
+reveals the existing pane. The list retains its filters and paging. Use
+**New live task** or **New live document** to open a new editor. The record
+pane shows the committed revision and offers editing where the supplier permits it.
 **New Document** offers Document, Requirements, Design, Plan, Instructions,
 and Note. For Requirements, add a description and the initial requirements
 in the order you want them shown. The renderer follows that order and displays
@@ -115,6 +117,11 @@ to the watch supplier's share and `GYLD_UI_CONCEPTS_GLADE_NODE` to its node.
 The panel renders the graph as soon as the
 snapshot arrives, then applies committed schema updates and provenance on its
 own read stream. [Provision the Glade watch supplier](../gyld-gyldan-db/glade-api/README.md#call-the-api).
+The other panes can load as soon as the catalog connects. Set
+`GYLD_UI_WORKSPACE_GLADE_SHARE` and optionally `GYLD_UI_WORKSPACE_GLADE_NODE`
+when the selected reader supports `workspace.watch`. Its change frames refresh
+the catalog panes on that handle. The workspace and Concepts watch settings
+can name the same read share when it supports both operations.
 Use **Show all concepts** to return to the overview. Zoom or fit the graph with
 its toolbar and drag the background to pan.
 
@@ -175,6 +182,8 @@ with fixture catalog responses.
 ```sh
 node tests/clean-read-plugins.browser.mjs /path/to/chrome
 node tests/clean-writes.browser.mjs /path/to/chrome
+node tests/task-save-recovery.browser.mjs /path/to/chrome
+node tests/clean-requirements.browser.mjs /path/to/chrome
 ```
 
 The live browser

@@ -55,6 +55,7 @@ try {
     const val = name => `[...document.querySelectorAll('label')].find(label => label.textContent.trim() === ${JSON.stringify(name)})?.querySelector('input,textarea')?.value`;
     const listReads = `test.log.filter(cmd => cmd.op === 'task.list')`;
     const taskPane = '[data-gryth-tool="gyld.tasks"]';
+    const recordPane = '[data-gryth-tool="gyld.task-record"]';
     let first;
     try {
       await wait('initial Tasks list', has('Beta'));
@@ -70,26 +71,28 @@ try {
       await run(`test.close(${JSON.stringify(second)})`);
 
       await click('Alpha', taskPane);
-      await click('Edit task', taskPane);
-      await field('Title', 'Unsent Alpha edit', taskPane);
-      await run(`test.direct(${JSON.stringify(first)}, { kind: 'status', value: 'obsolete' })`);
+      const record = await wait('separate task record tab', 'test.tabs(test.tool.taskRecord)[0]');
+      assert.notEqual(record, first);
+      await click('Edit task', recordPane);
+      await field('Title', 'Unsent Alpha edit', recordPane);
+      await run(`test.direct(${JSON.stringify(record)}, { kind: 'status', value: 'obsolete' })`);
       await wait('direct status intent blocked for dirty details', has('Save task details first'));
       const handles = await wait('Handles tab', 'test.tabs(test.tool.handles)[0]');
-      await run(`test.remember(${JSON.stringify(first)}); test.move(${JSON.stringify(first)}, ${JSON.stringify(handles)})`);
+      await run(`test.remember(${JSON.stringify(record)}); test.move(${JSON.stringify(record)}, ${JSON.stringify(handles)})`);
       await wait('title survives moving a Tasks pane', `${val('Title')} === 'Unsent Alpha edit'`);
-      assert.equal(await run(`test.same(${JSON.stringify(first)})`), true);
-      await run(`test.retarget(${JSON.stringify(first)}, test.id.b)`);
-      await wait('retarget within existing context', `test.record(${JSON.stringify(first)}) === test.id.b && ${has('Beta instructions.')}`);
-      await run(`test.retarget(${JSON.stringify(first)}, test.id.a)`);
+      assert.equal(await run(`test.same(${JSON.stringify(record)})`), true);
+      await run(`test.retarget(${JSON.stringify(record)}, test.id.b)`);
+      await wait('retarget within existing context', `test.record(${JSON.stringify(record)}) === test.id.b && ${has('Beta instructions.')}`);
+      await run(`test.retarget(${JSON.stringify(record)}, test.id.a)`);
       await wait('switch back restores Alpha draft', `${val('Title')} === 'Unsent Alpha edit'`);
       await run('test.durable()');
       await page.send('Page.reload');
       await wait('browser reload restores actual task draft', `${val('Title')} === 'Unsent Alpha edit'`);
-      await click('Done', taskPane);
-      await click('Back to tasks', taskPane);
+      await click('Done', recordPane);
+      await click('Back to tasks', recordPane);
 
-      await run('test.open(test.tool.tasks, undefined, true)');
-      const attempt = await wait('new-task tab', 'test.tabs(test.tool.tasks).filter(id => id !== ' + JSON.stringify(first) + ')[0]');
+      await click('New Task', taskPane);
+      const attempt = await wait('new-task tab', 'test.tabs(test.tool.taskRecord).find(id => id !== ' + JSON.stringify(record) + ')');
       const attemptPane = `[data-gryth-tab="${attempt}"]`;
       await field('Title', 'Recover this task', attemptPane);
       await field('Instructions', 'Confirm exact request.', attemptPane);
@@ -102,13 +105,13 @@ try {
       await wait('unknown save shown separately from pane', has('The save may have landed'));
       const request = await run(`test.log.find(cmd => cmd.op === 'task.create')`);
       if (process.argv.includes('--same-turn-tab-reuse')) {
-        await run(`test.close(${JSON.stringify(attempt)}); test.open(test.tool.tasks, undefined, true)`);
+        await run(`test.close(${JSON.stringify(attempt)}); test.open(test.tool.taskRecord, undefined, true)`);
       } else {
         await run(`test.close(${JSON.stringify(attempt)})`);
-        await wait('closed tab context reclaimed by Gryth', `!test.tabs(test.tool.tasks).includes(${JSON.stringify(attempt)})`);
-        await run('test.open(test.tool.tasks, undefined, true)');
+        await wait('closed tab context reclaimed by Gryth', `!test.tabs(test.tool.taskRecord).includes(${JSON.stringify(attempt)})`);
+        await run('test.open(test.tool.taskRecord, undefined, true)');
       }
-      const fresh = await wait('recycled tab id', 'test.tabs(test.tool.tasks).filter(id => id !== ' + JSON.stringify(first) + ')[0]');
+      const fresh = await wait('recycled tab id', 'test.tabs(test.tool.taskRecord).find(id => id !== ' + JSON.stringify(record) + ')');
       assert.equal(fresh, attempt, 'Gryth fixture should reproduce numeric tab ID reuse');
       const freshValue = await run(`document.querySelector('[data-gryth-tab="${fresh}"] label input')?.value`);
       assert.equal(freshValue, '', 'different pane must start with an empty draft');
@@ -121,7 +124,7 @@ try {
       assert.deepEqual(replay, request, 'retry must preserve UUID and payload');
       assert.equal(await run('Object.keys(test.writes).length'), 1);
 
-      await run('test.open(test.tool.documents, test.id.document)');
+      await run('test.open(test.tool.documentRecord, test.id.document)');
       await wait('section diagram rendered', `!!document.querySelector('img[alt="Graphviz diagram"]')?.complete`);
       await click('Edit Document');
       await field('Section title', 'Changed Overview');
@@ -140,7 +143,36 @@ try {
       await click('File record', folderPane);
       await wait('folder filing uses add semantics', `test.log.some(cmd => cmd.op === 'folder.move' && cmd.args.entry_id === test.id.a && !cmd.args.from_folder_id)`);
       await run('test.open(test.tool.folderExplorer)');
-      await click('2 Tasks');
+      const folderGraph = '[aria-label="Project folder graph"]';
+      const graphNode = name => `document.querySelector('${folderGraph} [data-folder-id="' + test.id.${name} + '"]')`;
+      await wait('folder graph renders every distinct parent connection', `(() => {
+        const child = ${graphNode('folderChild')};
+        const parents = [${graphNode('folder')}, ${graphNode('folderParent')}];
+        const edges = [...document.querySelectorAll('${folderGraph} svg [data-child-id]')];
+        return child && parents.every(Boolean) && edges.length === 2 &&
+          parents.every(parent => parent.getBoundingClientRect().bottom < child.getBoundingClientRect().top &&
+            edges.some(edge => edge.dataset.parentId === parent.dataset.folderId &&
+              edge.dataset.childId === child.dataset.folderId && edge.getTotalLength() > 0));
+      })()`);
+      await run(`${graphNode('folder')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }))`);
+      await wait('right click opens the folder actions', `!!document.querySelector('[role="menu"][aria-label="Actions for Board"]:popover-open')`);
+      await click('Create subfolder', folderGraph);
+      const explorerPane = '[data-gryth-tool="gyld.folder-explorer"]';
+      await wait('graph action opens the subfolder form', `!!document.querySelector('${explorerPane} label input')`);
+      await click('Cancel', explorerPane);
+      await run(`(() => {
+        const child = ${graphNode('folderChild')};
+        child.focus();
+        child.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+      })()`);
+      await wait('Shift+F10 opens the folder menu with keyboard focus', `document.activeElement?.textContent === 'Open folder' &&
+        !!document.querySelector('[role="menu"][aria-label="Actions for Shared review"]:popover-open')`);
+      await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+      await wait('Escape returns focus to the folder node', `document.activeElement === ${graphNode('folderChild')} &&
+        !document.querySelector('${folderGraph} [role="menu"]:popover-open')`);
+      await click('Shared review', folderGraph);
+      await wait('graph node opens its folder', `test.tabs(test.tool.folders).some(tab => test.record(tab) === test.id.folderChild)`);
+      await click('2 Tasks', folderGraph);
       const resultPane = '[data-gryth-tool="gyld.folder-results"]';
       await wait('second Folder Results page', has('Beta filed'));
       const resultTitles = section => [...document.querySelectorAll(section + ' li .gyld-row-main button')].map(button => button.textContent.trim());
@@ -186,7 +218,7 @@ try {
       await waitFor('live result replaces the restored snapshot', async () => (await titlesInTaskPane()).includes('Updated Alpha'));
       assert.ok(!(await titlesInTaskPane()).includes('Alpha'));
       assert.deepEqual(errors, []);
-      console.log('Fresh Gryth write plugin tests passed, including Glial read recovery, cross-page deduplication, retargeting, and uncertain-save recovery.');
+      console.log('Fresh Gryth write plugin tests passed, including the Folder Explorer graph, Glial read recovery, cross-page deduplication, retargeting, and uncertain-save recovery.');
     } catch (error) {
       const body = await run('document.body.innerText.slice(-4500)').catch(() => '');
       throw new Error(error.message + '\n' + body + '\n' + errors.join('\n'), { cause: error });

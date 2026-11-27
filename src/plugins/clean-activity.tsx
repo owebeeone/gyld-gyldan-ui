@@ -1,4 +1,4 @@
-import { addEntry, defineGrip, DESKTOP_OPEN_TOOL, type GrythPlugin } from '@grythjs/plugin-api';
+import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
 import { CONNECTION_STATUS } from '../catalog-connection';
 import { READ_REFRESH, READ_RESULT, READ_STATUS } from '../catalog-reads';
@@ -6,6 +6,7 @@ import { RecordHandles, type RecordPresence } from '../record-handles';
 import { locationLink, TOOL } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { MORE, activityTabTaps } from './clean-activity-taps';
+import { OPEN_RECORD_LINK } from '../record-navigation-taps';
 
 export const ACTIVITY_PLUGIN = defineGrip<GrythPlugin>('Gyld.Plugin.gyld.activity');
 
@@ -25,15 +26,15 @@ function Activity() {
   const refresh = useGrip(READ_REFRESH);
   const more = useGrip(MORE);
   const connection = useGrip(CONNECTION_STATUS);
-  const open = useGrip(DESKTOP_OPEN_TOOL);
+  const open = useGrip(OPEN_RECORD_LINK);
   const mountId = connection?.mount?.mountId;
   const project = data?.workspace?.project as { title?: string } | undefined;
   const outputs = data?.outputs?.items as PublishedOutput[] | undefined;
   const busy = status?.type === 'loading' || status?.type === 'stale-while-revalidate';
   const error = status?.type === 'error' || status?.type === 'stale-with-error' ? status.error.message : undefined;
 
-  function openRecord(toolId: typeof TOOL.tasks | typeof TOOL.documents, recordId: string | null | undefined) {
-    if (recordId && mountId && !connection?.selecting) open?.({ toolId, params: { mountId, recordId } });
+  function openRecord(toolId: typeof TOOL.taskRecord | typeof TOOL.documentRecord, recordId: string | null | undefined) {
+    if (recordId && mountId && !connection?.selecting) open?.({ toolId, recordId });
   }
 
   return <article className="gyld-view">
@@ -52,9 +53,9 @@ function Activity() {
               {item.description && <p className="gyld-meta">{item.description}</p>}
               {(item.task_id || item.document_id) && <div className="gyld-actions">
                 {item.task_id && <button className="gyld-link" type="button" disabled={!open || !mountId || connection?.selecting}
-                  onClick={() => openRecord(TOOL.tasks, item.task_id)}>Open task</button>}
+                  onClick={() => openRecord(TOOL.taskRecord, item.task_id)}>Open task</button>}
                 {item.document_id && <button className="gyld-link" type="button" disabled={!open || !mountId || connection?.selecting}
-                  onClick={() => openRecord(TOOL.documents, item.document_id)}>Open document</button>}
+                  onClick={() => openRecord(TOOL.documentRecord, item.document_id)}>Open document</button>}
               </div>}
             </div>
             {item.kind && <span className="gyld-meta">{item.kind}</span>}

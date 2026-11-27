@@ -1,4 +1,4 @@
-import { addEntry, defineGrip, DESKTOP_OPEN_TOOL, type GrythPlugin } from '@grythjs/plugin-api';
+import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
 import { CONNECTION_STATUS } from '../catalog-connection';
 import { READ_REFRESH, READ_RESULT, READ_STATUS } from '../catalog-reads';
@@ -7,6 +7,7 @@ import { RecordHandles, type RecordPresence } from '../record-handles';
 import { LOCATION, locationLink, recordAt, TOOL } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { MORE, sessionsTabTaps } from './clean-sessions-taps';
+import { OPEN_RECORD_LINK } from '../record-navigation-taps';
 
 export const SESSIONS_PLUGIN = defineGrip<GrythPlugin>('Gyld.Plugin.gyld.sessions');
 
@@ -26,7 +27,7 @@ function Sessions() {
   const more = useGrip(MORE);
   const location = useGrip(LOCATION);
   const connection = useGrip(CONNECTION_STATUS);
-  const open = useGrip(DESKTOP_OPEN_TOOL);
+  const open = useGrip(OPEN_RECORD_LINK);
   const mountId = connection?.mount?.mountId;
   const project = data?.workspace?.project as { title?: string } | undefined;
   const rows = data?.sessions?.items as Session[] | undefined;
@@ -56,7 +57,7 @@ function Sessions() {
               <RecordHandles record={item} />
               {item.description && <p className="gyld-meta">{item.description}</p>}
               {item.task_id && <button className="gyld-link" type="button" disabled={!open || !mountId || connection?.selecting}
-                onClick={() => open?.({ toolId: TOOL.tasks, params: { mountId, recordId: item.task_id } })}>Open linked task</button>}
+                onClick={() => item.task_id && open?.({ toolId: TOOL.taskRecord, recordId: item.task_id })}>Open linked task</button>}
             </div>
             {item.kind && <span className="gyld-meta">{item.kind}</span>}
             {item.status && <span className="gyld-badge" data-status={item.status.toLowerCase()}>{item.status}</span>}

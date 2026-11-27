@@ -44,6 +44,7 @@ export default defineConfig(({ command, isPreview }) => {
     },
     server: {
       fs: { allow: [root, dependencies, ...dependencyRoots] },
+      watch: { ignored: ['**/.vite-cache/**'] },
     },
   };
 });

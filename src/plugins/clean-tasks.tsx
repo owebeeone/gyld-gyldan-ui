@@ -2,7 +2,7 @@ import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
 import { TOOL, locationLink } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
-import { tasksTabTaps, TASK, TASK_INTENT, TASK_REPORT, TASK_MORE, statuses, type Intent, type Draft, type Task, type History } from './clean-tasks-taps';
+import { tasksTabTaps, TASK, TASK_INTENT, TASK_REPORT, TASK_MORE, statuses, type Intent, type Task, type History } from './clean-tasks-taps';
 import { READ_RESULT, READ_STATUS, READ_REFRESH } from '../catalog-reads';
 import { CONNECTION_STATUS, SELECT_HANDLE } from '../catalog-connection';
 import { RecordHandles } from '../record-handles';
@@ -14,13 +14,19 @@ export const TASKS_PLUGIN = defineGrip<GrythPlugin>('Gyld.Tasks.Plugin');
 
 export function registerCleanTasks(storage: IndexedViewer) {
   addEntry(TASKS_PLUGIN, { tools: {
-    [TOOL.tasks]: { label: 'Tasks', role: 'detail', defaultSize: { w: 660, h: 560 },
-      linkFields: [locationLink], windowComponent: Tasks, tabTaps: tabId => tasksTabTaps(storage, tabId),
+    [TOOL.tasks]: { label: 'Task List', role: 'navigation', defaultSize: { w: 660, h: 560 },
+      linkFields: [locationLink], windowComponent: TaskListWindow, tabTaps: tabId => tasksTabTaps(storage, tabId),
+    },
+    [TOOL.taskRecord]: { label: 'Task Viewer/Editor', role: 'detail', defaultSize: { w: 660, h: 560 },
+      linkFields: [locationLink], windowComponent: TaskRecordWindow, tabTaps: tabId => tasksTabTaps(storage, tabId, true),
     },
   } });
 }
 
-function Tasks() {
+function TaskListWindow() { return <Tasks offlineTitle="Task List" />; }
+function TaskRecordWindow() { return <Tasks offlineTitle="Task Viewer/Editor" />; }
+
+function Tasks({ offlineTitle }: { offlineTitle: string }) {
   const view = useGrip(TASK);
   const act = useGrip(TASK_INTENT);
   const report = useGrip(TASK_REPORT);
@@ -30,23 +36,24 @@ function Tasks() {
   const refresh = useGrip(READ_REFRESH);
   const more = useGrip(TASK_MORE);
   const select = useGrip(SELECT_HANDLE);
-  if (!view || !act) return <section className="gyld-view"><h2>Tasks</h2><p>Connect to Gyldan to view tasks.</p></section>;
+  if (!view || !act) return <section className="gyld-view"><h2>{offlineTitle}</h2><p>Connect to Gyldan to view tasks.</p></section>;
   const disabled = report?.busy || connection?.selecting;
   const tasks = (data?.list?.tasks ?? []) as Task[];
-  const history = (data?.history?.events ?? []) as History[];
   const task = view.task;
   return <section className="gyld-view">
-    <header className="gyld-view-header"><div><h2>Tasks</h2><p>{view.handleLabel ?? view.project}</p></div>
+    <header className="gyld-view-header"><div><h2>{view.recordView ? 'Task Viewer/Editor' : 'Task List'}</h2><p>{view.handleLabel ?? view.project}</p></div>
       {!view.draft && <div className="gyld-actions">
-        {view.selected && <button disabled={disabled} onClick={() => act({ kind: 'back' })}>Back to tasks</button>}
-        {view.writable && <button disabled={disabled} onClick={() => act({ kind: 'new' })}>New Task</button>}
+        {view.recordView && <button disabled={disabled} onClick={() => act({ kind: 'back' })}>Back to tasks</button>}
+        {!view.recordView && view.writable && <button disabled={disabled} onClick={() => act({ kind: 'new' })}>New Task</button>}
       </div>}
     </header>
     {report?.message && <p role="status">{report.message}</p>}
     {report?.error && <p role="alert">{report.error}</p>}
     {readState?.type === 'error' && <p role="alert">{readState.error.message} <button onClick={() => refresh?.retry(true)}>Retry</button></p>}
-    {view.draft ? <TaskEditor draft={view.draft} task={task} act={act} history={history}
-      roles={connection?.mount?.roles ?? []} disabled={Boolean(disabled)} detailsDirty={view.detailsDirty} more={data?.history?.next_after ? more : undefined} />
+    {!view.scopeMatches ? <section className="gyld-section"><p>This task is on another handle.</p>
+      {view.originalMount === view.mountId && view.originalHandle !== undefined && <button disabled={disabled}
+        onClick={() => { void select?.(view.originalHandle ?? null).catch(() => {}); }}>Switch to task handle</button>}
+      </section> : view.draft ? <TaskEditor />
       : view.selected ? task ? <section className="gyld-section" aria-label="Task details">
         <h3>{task.title ?? 'Untitled task'}</h3><RecordHandles record={task} />
         <p>{task.status}</p><p className="gyld-record-instructions">{task.instructions}</p>
@@ -55,6 +62,9 @@ function Tasks() {
           {task.review_required && <><dt>Review</dt><dd>Required</dd></>}</dl>
         <button disabled={disabled} onClick={() => act({ kind: 'edit' })}>Edit task</button>
       </section> : <p role="status">Opening task…</p>
+      : view.recordView ? <section className="gyld-section" aria-label="Open task">
+        <TaskLookup value={view.openId} act={act} />
+      </section>
       : <section className="gyld-section" aria-label="Project tasks">
         <h3>Project tasks</h3>
         <div className="gyld-actions"><label><input type="checkbox" checked={view.hide}
@@ -70,21 +80,35 @@ function Tasks() {
             onClick={() => { void select?.(handle.mounted ? null : handle.id).catch(() => {}); }}>
             {handle.label}{row.differs_from_parent && index === (row.present_in?.length ?? 0) - 2 ? '*' : ''}
           </button>)}
-        </li>)}</ul> : <p>{view.hide ? 'No tasks match the filter.' : 'This project has no tasks.'}</p>
+        </li>)}</ul> : <p>{view.hide && data.list.next_after ? 'No matching tasks on this page.'
+          : view.hide ? 'No tasks match the filter.' : 'This project has no tasks.'}</p>
           : <p role="status">Loading project tasks…</p>}
         {Boolean(data?.list?.next_after) && <button onClick={more}>Load more tasks</button>}
-        <form className="gyld-record-form" onSubmit={event => { event.preventDefault(); act({ kind: 'open-id' }); }}>
-          <label>Record ID<input value={view.openId} onChange={event => act({ kind: 'uuid', value: event.currentTarget.value })} /></label>
-          <button type="submit">Open task</button>
-        </form>
+        <TaskLookup value={view.openId} act={act} />
       </section>}
   </section>;
 }
 
-function TaskEditor({ act, draft, task, history, roles, disabled, more, detailsDirty }: {
-  act: (intent: Intent) => void; draft: Readonly<Draft>; task?: Task; history: History[];
-  roles: Array<{ id: string; label: string }>; disabled: boolean; detailsDirty: boolean; more?: () => void;
-}) {
+function TaskLookup({ value, act }: { value: string; act: (intent: Intent) => void }) {
+  return <form className="gyld-record-form" onSubmit={event => { event.preventDefault(); act({ kind: 'open-id' }); }}>
+    <label>Record ID<input value={value} onChange={event => act({ kind: 'uuid', value: event.currentTarget.value })} /></label>
+    <button type="submit">Open task</button>
+  </form>;
+}
+
+function TaskEditor() {
+  const view = useGrip(TASK);
+  const act = useGrip(TASK_INTENT);
+  const report = useGrip(TASK_REPORT);
+  const connection = useGrip(CONNECTION_STATUS);
+  const data = useGrip(READ_RESULT);
+  const more = useGrip(TASK_MORE);
+  const draft = view?.draft;
+  if (!draft || !act) return null;
+  const { task, detailsDirty } = view;
+  const disabled = report?.busy || connection?.selecting;
+  const roles = connection?.mount?.roles ?? [];
+  const history = (data?.history?.events ?? []) as History[];
   const creating = !draft.baseline;
   const canEdit = creating || task?.editable === true;
   const change = (field: 'title' | 'instructions' | 'role' | 'note' | 'reason', value: string) => act({ kind: 'input', field, value });
@@ -114,7 +138,8 @@ function TaskEditor({ act, draft, task, history, roles, disabled, more, detailsD
         <div className="gyld-actions">
           {(canEdit || draft.transition) && <button type="submit">{draft.transition ? 'Save status' : creating ? 'Create task' : 'Save task'}</button>}
           {!creating && <button type="button" onClick={() => act({ kind: 'reload' })}>Reload task</button>}
-          {!draft.transition && <button type="button" onClick={() => act({ kind: 'done' })}>{creating ? 'Cancel' : 'Done'}</button>}
+          <button type="button" onClick={() => act({ kind: 'cancel' })}>Cancel</button>
+          {!creating && !draft.transition && <button type="button" onClick={() => act({ kind: 'done' })}>Done</button>}
         </div>
       </fieldset>
     </form>
@@ -123,7 +148,7 @@ function TaskEditor({ act, draft, task, history, roles, disabled, more, detailsD
         : history.length ? <ul className="gyld-list">{history.map(item => <li key={item.id}>
           <time>{item.recorded_at}</time> · {item.author}{item.status && <p>{item.previous_status} → {item.status}</p>}
           {item.note && <p>{item.note}</p>}</li>)}</ul> : <p>No history yet.</p>}
-      {more && <button onClick={more}>Load more history</button>}
+      {Boolean(data?.history?.next_after) && <button onClick={more}>Load more history</button>}
       {task?.can_add_note && <form className="gyld-record-form" onSubmit={event => {
         event.preventDefault(); act({ kind: 'add-note' });
       }}><label>History note<textarea value={draft.note} disabled={disabled}

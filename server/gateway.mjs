@@ -48,6 +48,11 @@ function isRequirementUpdate(value) {
     && hasContent(value.acceptance_criteria) && isText(value.priority);
 }
 
+function areRequirementUpdates(value) {
+  return Array.isArray(value) && value.length > 0 && value.every(isRequirementUpdate)
+    && new Set(value.map(row => row.record_id.toLowerCase())).size === value.length;
+}
+
 function areSections(value, creating = false) {
   return Array.isArray(value) && value.length > 0 && value.every(row =>
     jsonObject(row) && Object.keys(row).every(key => ['id', 'section_number', 'title', 'body', 'diagrams'].includes(key))
@@ -119,7 +124,7 @@ const commands = {
   'document.update': {
     write: true,
     required: { record_id: isUuid, expected_revision: hasContent, title: hasContent, body: isText },
-    optional: { description: isText, requirement_update: isRequirementUpdate, section_edit: isSectionEdit },
+    optional: { description: isText, requirement_update: isRequirementUpdate, requirement_updates: areRequirementUpdates, section_edit: isSectionEdit },
   },
   'task.get': { required: { record_id: isUuid } },
   'task.history': { required: { record_id: isUuid }, optional: { after: isUuid } },
@@ -212,12 +217,21 @@ export function loadMount(env) {
   if (conceptsNode !== undefined && (!conceptsShare || !loopbackNode(conceptsNode))) {
     throw new Error('Set GYLD_UI_CONCEPTS_GLADE_SHARE and a loopback GYLD_UI_CONCEPTS_GLADE_NODE');
   }
+  const workspaceWatchShare = env.GYLD_UI_WORKSPACE_GLADE_SHARE;
+  if (workspaceWatchShare !== undefined && (!/^[a-z0-9_.-]{1,128}$/i.test(workspaceWatchShare) || workspaceWatchShare === share)) {
+    throw new Error('The workspace watch requires a Glade share distinct from the command share');
+  }
+  const workspaceWatchNode = env.GYLD_UI_WORKSPACE_GLADE_NODE;
+  if (workspaceWatchNode !== undefined && (!workspaceWatchShare || !loopbackNode(workspaceWatchNode))) {
+    throw new Error('Set GYLD_UI_WORKSPACE_GLADE_SHARE and a loopback GYLD_UI_WORKSPACE_GLADE_NODE');
+  }
   const keyPath = resolve(key);
   const keyFile = realpathSync(keyPath);
   const mountId = signingMountId(keyFile, share);
   const bin = env.GYLD_UI_GLADE_BIN ? resolve(env.GYLD_UI_GLADE_BIN) : DEFAULT_BIN;
   const label = env.GYLD_UI_MOUNT_LABEL?.trim() || 'Gyldan project';
-  return { token, localAccess, node, share, conceptsShare, conceptsNode, keyPath, keyFile, bin, mountId, label, roles: configuredRoles(env.GYLD_UI_ROLES) };
+  return { token, localAccess, node, share, conceptsShare, conceptsNode, workspaceWatchShare, workspaceWatchNode,
+    keyPath, keyFile, bin, mountId, label, roles: configuredRoles(env.GYLD_UI_ROLES) };
 }
 
 function localRequest(req) {
@@ -348,6 +362,8 @@ function isCommand(command) {
       return false;
     }
   }
+  if (command.op === 'document.update' && Object.hasOwn(command.args, 'requirement_update')
+      && Object.hasOwn(command.args, 'requirement_updates')) return false;
   const validators = { ...required, ...optional };
   return Object.keys(required).every((field) => Object.hasOwn(command.args, field)) &&
     Object.entries(command.args).every(([field, value]) => Object.hasOwn(validators, field) && validators[field](value));
@@ -434,6 +450,7 @@ function openStream(res, mount, streams, startChild, sessionId) {
   const streamId = randomUUID();
   let pendingId = null;
   let pendingCall = null;
+  let hideObsolete = false;
   let ready = false;
   let closed = false;
   let replyTimer;
@@ -473,12 +490,14 @@ function openStream(res, mount, streams, startChild, sessionId) {
     }
     clearTimeout(replyTimer);
     pendingId = null;
+    const reply = hideObsolete ? filteredTaskPage(frame.reply) : frame.reply;
+    hideObsolete = false;
     if (pendingCall) {
       const completed = pendingCall;
       pendingCall = null;
-      completed.resolve(frame.reply);
+      completed.resolve(reply);
     } else {
-      write({ type: 'reply', id: frame.id, reply: frame.reply });
+      write({ type: 'reply', id: frame.id, reply });
     }
   }
 
@@ -527,6 +546,11 @@ function openStream(res, mount, streams, startChild, sessionId) {
     }
     pendingId = id;
     pendingCall = onReply;
+    if (command.op === 'task.list' && Object.hasOwn(command.args, 'hide_obsolete')) {
+      const { hide_obsolete, ...args } = command.args;
+      hideObsolete = hide_obsolete;
+      command = { ...command, args };
+    }
     replyTimer = setTimeout(close, REPLY_TIMEOUT);
     try {
       await new Promise((resolveWrite, reject) => {
@@ -546,6 +570,15 @@ function openStream(res, mount, streams, startChild, sessionId) {
       throw new HttpError(502, 'unavailable', 'The gateway could not read from Gyldan.');
     }
   }
+}
+
+function filteredTaskPage(reply) {
+  if (!reply.ok) return reply;
+  const { tasks } = reply.result;
+  if (!Array.isArray(tasks) || tasks.some(task => !jsonObject(task) || !isText(task.status))) {
+    return { v: 1, ok: false, error: { code: 'unavailable', message: 'Gyldan returned an invalid task page.' } };
+  }
+  return { ...reply, result: { ...reply.result, tasks: tasks.filter(task => task.status !== 'obsolete') } };
 }
 
 function requireSelection(selection, expectedRevision) {
@@ -690,7 +723,9 @@ function openWatch(res, mount, startWatch, watches, scope, selection, path) {
 }
 
 export function createGateway(mount, startChild = launchGlade, startWatch = mount?.conceptsShare
-  ? current => launchGlade(current, 'watch', current.conceptsShare, current.conceptsNode) : undefined) {
+  ? current => launchGlade(current, 'watch', current.conceptsShare, current.conceptsNode) : undefined,
+  startWorkspaceWatch = mount?.workspaceWatchShare
+    ? current => launchGlade(current, 'watch', current.workspaceWatchShare, current.workspaceWatchNode) : undefined) {
   const localAccess = mount?.localAccess === true;
   const tokenDigest = mount && !localAccess ? digest(mount.token) : null;
   const streams = new Map();
@@ -736,7 +771,8 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
         send(res, 200, {
           available: true, authorized: true, mountId, label, roles,
           ...(localAccess ? { requiresToken: false } : {}),
-          ...(startWatch ? { conceptsWatch: true, workspaceWatch: true } : {}),
+          ...(startWatch ? { conceptsWatch: true } : {}),
+          ...(startWorkspaceWatch ? { workspaceWatch: true } : {}),
         });
       } else {
         send(res, 200, mount ? { available: true, authorized: false } : { available: false });
@@ -780,12 +816,13 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
       openStream(res, mount, streams, startChild, sessionId);
     } else if (watchPath) {
       const selection = selections.get(scope);
-      if (!startWatch) {
+      const start = path === CONCEPTS ? startWatch : startWorkspaceWatch;
+      if (!start) {
         sendError(res, 503, 'unavailable', 'The Gyldan watch is not configured.');
       } else if (selection.revision !== expectedRevision) {
         sendError(res, 409, 'selection_changed', 'The desktop’s active handle changed.');
       } else {
-        openWatch(res, mount, startWatch, watches, scope, selection, path);
+        openWatch(res, mount, start, watches, scope, selection, path);
       }
     } else if (path === SELECTION && req.method === 'GET') {
       send(res, 200, selections.get(scope));

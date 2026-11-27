@@ -1,11 +1,12 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
+import { useId } from 'react';
 import { CONNECTION_STATUS } from '../catalog-connection';
 import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
 import type { IndexedViewer } from '../indexed-viewer';
 import { TOOL, type ToolId } from '../tool-links';
-import { layoutHandles, handleLinkPath, type ProjectHandle } from '../handle-graph-layout';
-import { handlesTaps, HANDLE_VIEW, HANDLE_INTENT, HANDLE_FORM, HANDLE_REPORT, type Intent, type Mode } from './clean-handles-taps';
+import type { ProjectHandle } from '../handle-graph-layout';
+import { handlesTaps, HANDLE_VIEW, HANDLE_INTENT, HANDLE_FORM, HANDLE_REPORT, HANDLE_GRAPH, MEASURE_HANDLE_GRAPH, type Intent, type Mode } from './clean-handles-taps';
 import '../handle-explorer.css';
 
 export const HANDLES_PLUGIN = defineGrip<GrythPlugin>('Gyld.Handles.Plugin');
@@ -50,7 +51,7 @@ function Handles({ graph }: { graph: boolean }) {
         [TOOL.concepts, 'Concepts'], [TOOL.sessions, 'Sessions'], [TOOL.tasks, 'Tasks'], [TOOL.documents, 'Documents'],
       ].map(([tool, name]) => <button key={tool} onClick={() => act({ kind: 'open', tool: tool as ToolId })}>{name}</button>)}</div>
     </>}
-    {graph && view.graph ? <HandleGraph layout={view.graph} {...{ act, isActive, label, disabled }} writable={view.writable} />
+    {graph ? <HandleGraph {...{ act, isActive, label, disabled }} writable={view.writable} />
       : view.rows.length ? <ul className="gyld-list">{view.rows.map(row => <li key={row.id} className="gyld-row">
         <div className="gyld-row-main"><button disabled={disabled} aria-current={isActive(row) ? 'true' : undefined}
           onClick={() => act({ kind: 'select', row })}>{label(row)}</button>
@@ -72,21 +73,51 @@ function Handles({ graph }: { graph: boolean }) {
   </section>;
 }
 
-function HandleGraph({ layout, act, disabled, writable, label, isActive }: {
-  layout: ReturnType<typeof layoutHandles>; act: (intent: Intent) => void; disabled: boolean; writable: boolean;
+function HandleGraph({ act, disabled, writable, label, isActive }: {
+  act: (intent: Intent) => void; disabled: boolean; writable: boolean;
   label: (row: ProjectHandle) => string; isActive: (row: ProjectHandle) => boolean;
 }) {
-  return <svg className="gyld-handle-graph" role="group" aria-label="Handle hierarchy" viewBox={`0 0 ${layout.width} ${layout.height}`}>
-    {layout.nodes.map(node => <path key={node.handle.id} d={handleLinkPath(layout, node.handle.id)} fill="none" stroke="currentColor" strokeWidth=".06" />)}
-    {layout.nodes.map(({ handle, x, y }) => <foreignObject key={handle.id} x={x - layout.cardWidth / 2} y={y}
-      width={layout.cardWidth} height={layout.cardHeight}>
-      <div className="gyld-handle-card" data-active={isActive(handle)}>
-        <button aria-current={isActive(handle) ? 'true' : undefined} disabled={disabled}
-          onClick={() => act({ kind: 'select', row: handle })}>{label(handle)}</button>
-        <small>{modes[handle.mode]}</small>
-        {writable && handle.mode !== 'ancestor' && <button disabled={disabled}
-          onClick={() => act({ kind: 'create', row: handle })}>Create child</button>}
-      </div>
-    </foreignObject>)}
-  </svg>;
+  const layout = useGrip(HANDLE_GRAPH);
+  const reportSize = useGrip(MEASURE_HANDLE_GRAPH);
+  const arrow = useId();
+  return <section className="gyld-handle-graph gyld-responsive-handle-graph" aria-label="Handle hierarchy" tabIndex={0}
+    style={layout && { blockSize: `${layout.viewportHeight}em` }} ref={element => {
+      if (!element || !reportSize) return;
+      const pane = element.closest<HTMLElement>('.gyld-view');
+      if (!pane) return;
+      const measure = () => {
+        const font = Number.parseFloat(getComputedStyle(element).fontSize) || 16;
+        const offset = (element.getBoundingClientRect().top - pane.getBoundingClientRect().top)
+          / (element.currentCSSZoom || 1) + pane.scrollTop;
+        if (!pane.clientHeight) return;
+        reportSize({ width: element.clientWidth / font, height: Math.max(160, pane.clientHeight - offset - 8) / font });
+      };
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      observer.observe(pane);
+      return () => observer.disconnect();
+    }}>
+    {layout ? <div className="gyld-handle-graph-canvas" style={{ width: `${layout.width}em`, height: `${layout.height}em` }}>
+      <svg className="gyld-handle-graph-links" aria-hidden="true" viewBox={`0 0 ${layout.width} ${layout.height}`}>
+        <defs><marker id={arrow} viewBox="0 0 6 6" refX="5.6" refY="3" markerWidth="0.55" markerHeight="0.55"
+          markerUnits="userSpaceOnUse" orient="auto"><path className="gyld-handle-arrow" d="M0 0 6 3 0 6z" /></marker></defs>
+        {layout.links.map(({ parentId, childId, path }) => <path key={childId} data-parent-id={parentId}
+          data-child-id={childId} d={path} markerEnd={`url(#${arrow})`} />)}
+      </svg>
+      <ul className="gyld-handle-graph-nodes">
+        {layout.nodes.map(({ handle, x, y, parent }) => <li key={handle.id} className="gyld-handle-card"
+          data-handle-id={handle.id} data-active={isActive(handle)} style={{ left: `${x}em`, top: `${y}em`,
+            width: `${layout.cardWidth}em`, height: `${layout.cardHeight}em` }}>
+          <button className="gyld-handle-open" type="button" title={handle.label} aria-label={label(handle)}
+            aria-current={isActive(handle) || undefined} disabled={disabled}
+            onClick={() => act({ kind: 'select', row: handle })}>
+            <strong>{handle.label}</strong><small>{modes[handle.mode]}</small>
+            {parent && <small title={`Parent: ${parent}`}>Parent: {parent}</small>}
+          </button>
+          {writable && handle.mode !== 'ancestor' && <button className="gyld-handle-create" type="button" disabled={disabled}
+            aria-label={`Create child of ${handle.label}`} onClick={() => act({ kind: 'create', row: handle })}>Create child</button>}
+        </li>)}
+      </ul>
+    </div> : <p role="status">Loading handles…</p>}
+  </section>;
 }

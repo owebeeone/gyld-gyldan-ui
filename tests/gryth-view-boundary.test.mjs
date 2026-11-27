@@ -11,8 +11,8 @@ const views = [
   ...readdirSync(join(source, 'plugins')).filter(name => name.endsWith('.tsx')).map(name => `plugins/${name}`),
   'viewer-toolbar.tsx', 'debug/inspection-view.tsx',
 ];
-const tools = ['activity', 'concepts', 'documents', 'folderExplorer', 'folderResults', 'folders',
-  'handleExplorer', 'handles', 'release', 'sessions', 'tasks'];
+const tools = ['activity', 'concepts', 'documentRecord', 'documents', 'folderExplorer', 'folderResults', 'folders',
+  'handleExplorer', 'handles', 'release', 'sessions', 'taskRecord', 'tasks'];
 
 function visit(path, inspect) {
   const text = readFileSync(join(source, path), 'utf8');

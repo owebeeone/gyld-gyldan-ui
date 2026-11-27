@@ -40,6 +40,10 @@ const updateDocument = {
 const updateRequirementDocument = { ...updateDocument, args: { ...updateDocument.args, requirement_update: {
   record_id: roleId, expected_revision: '9', statement: 'Edited requirement', acceptance_criteria: 'Full criteria', priority: '',
 } } };
+const batchRequirementDocument = { ...updateDocument, args: { ...updateDocument.args, requirement_updates: [
+  updateRequirementDocument.args.requirement_update,
+  { ...updateRequirementDocument.args.requirement_update, record_id: requestId },
+] } };
 const lookupDocument = { v: 1, op: 'document.get', args: { record_id: recordId } };
 const documentRequirements = { v: 1, op: 'document.requirements', args: { record_id: recordId, after: roleId } };
 const lookupProvenance = { v: 1, op: 'record.provenance', args: { record_id: recordId } };
@@ -168,14 +172,14 @@ function fakeChild() {
 const sessionHeader = 'x-gyld-viewer-session';
 const session = { [sessionHeader]: randomUUID() };
 
-async function serve(t, fixtureMount, startWatch) {
+async function serve(t, fixtureMount, startWatch, startWorkspaceWatch) {
   const children = [];
   const middleware = createGateway(fixtureMount, (receivedMount) => {
     assert.equal(receivedMount, fixtureMount);
     const child = fakeChild();
     children.push(child);
     return child;
-  }, startWatch);
+  }, startWatch, startWorkspaceWatch);
   const server = createServer((req, res) => {
     Promise.resolve(middleware(req, res, () => {
       res.writeHead(404).end();
@@ -226,7 +230,17 @@ test('Concepts streams independently and closes the old reader when its desktop 
   const commandStream = await openStream(t, api);
   const watch = revision => `/api/gyld/concepts/stream?desktopId=1&selectionRevision=${revision}`;
   assert.equal((await api.get(watch(commandStream.revision))).status, 401);
-  assert.equal((await (await api.config(auth)).json()).conceptsWatch, true);
+  const config = await (await api.config(auth)).json();
+  assert.equal(config.conceptsWatch, true);
+  assert.equal(config.workspaceWatch, undefined);
+  const workspaceWatch = `/api/gyld/workspace/stream?desktopId=1&selectionRevision=${commandStream.revision}`;
+  assert.equal((await api.get(workspaceWatch, { headers: auth })).status, 503);
+  assert.equal(watchers.length, 0, 'a Concepts-only supplier must not receive workspace.watch');
+  const summary = frame(commandStream, getWorkspace);
+  await assertQueued(api, summary);
+  const summaryReply = { v: 1, ok: true, result: { project: { title: 'Example' } } };
+  api.children[0].reply(summary.id, summaryReply);
+  assert.deepEqual(await commandStream.next(), { type: 'reply', id: summary.id, reply: summaryReply });
   const response = await api.get(watch(commandStream.revision), { headers: auth });
   assert.equal(response.status, 200);
   assert.deepEqual(watchers[0].commands, [{ v: 1, op: 'workspace.list', args: { view: 'concepts' } }]);
@@ -256,6 +270,69 @@ test('Concepts streams independently and closes the old reader when its desktop 
   await nextResponse.body.cancel();
   await otherWatch.body.cancel();
   await killed;
+});
+
+test('a separately configured workspace reader carries distinct data and handle updates', async t => {
+  let watcher;
+  const api = await serve(t, mount, undefined, () => (watcher = fakeChild()));
+  const stream = await openStream(t, api);
+  const cfg = await (await api.config(auth)).json();
+  assert.equal(cfg.conceptsWatch, undefined);
+  assert.equal(cfg.workspaceWatch, true);
+  const revision = stream.revision;
+  const response = await api.get(`/api/gyld/workspace/stream?desktopId=1&selectionRevision=${revision}`, { headers: auth });
+  assert.equal(response.status, 200);
+  assert.deepEqual(watcher.commands, [{ v: 1, op: 'workspace.watch', args: {} }]);
+  const frames = [{ type: 'change', data: true, handles: false }, { type: 'change', data: false, handles: true }];
+  for (const result of frames) watcher.stdout.write(JSON.stringify({ v: 1, ok: true, result }) + '\n');
+  watcher.exit(0);
+  assert.deepEqual((await response.text()).trim().split('\n').map(JSON.parse),
+    frames.map(result => ({ ...result, selectionRevision: revision })));
+});
+
+test('task filter keeps obsolete rows outside the browser and preserves the supplier cursor', async t => {
+  const api = await serve(t, mount);
+  const stream = await openStream(t, api);
+  const cursor = JSON.stringify(['retired', recordId]);
+  const obsolete = { id: recordId, title: 'Retired', status: 'obsolete' };
+  const pending = { id: roleId, title: 'Review', status: 'pending' };
+  const completed = { id: requestId, title: 'Shipped', status: 'completed' };
+  const pages = [
+    { options: { hide_obsolete: true }, tasks: [obsolete], next: cursor, expected: [] },
+    { options: { hide_obsolete: true, after: cursor }, tasks: [pending, completed], next: null, expected: [pending, completed] },
+    { options: { hide_obsolete: false }, tasks: [obsolete], next: cursor, expected: [obsolete] },
+  ];
+  for (const { options, tasks, next, expected } of pages) {
+    const command = frame(stream, { ...listTasks, args: { order: 'title', ...options } });
+    await assertQueued(api, command);
+    const { hide_obsolete: _filter, ...args } = command.command.args;
+    const child = api.children[0];
+    assert.deepEqual(child.commands.at(-1), { id: command.id, command: { ...listTasks, args } });
+    child.reply(command.id, { v: 1, ok: true, result: { tasks, next_after: next } });
+    assert.deepEqual((await stream.next()).reply, { v: 1, ok: true, result: { tasks: expected, next_after: next } });
+  }
+});
+
+test('document gateway accepts one atomic ordered batch with distinct requirements', async t => {
+  const api = await serve(t, mount);
+  const stream = await openStream(t, api);
+  const child = api.children[0];
+  const [row] = batchRequirementDocument.args.requirement_updates;
+  for (const args of [{ ...batchRequirementDocument.args, requirement_update: row },
+    { ...batchRequirementDocument.args, requirement_updates: [row, { ...row, record_id: row.record_id.toUpperCase() }] },
+    { ...batchRequirementDocument.args, requirement_updates: [] }]) {
+    const refused = await api.command(frame(stream, { ...updateDocument, args }));
+    assert.equal(refused.status, 400);
+  }
+  assert.deepEqual(child.commands, []);
+  const submitted = frame(stream, batchRequirementDocument);
+  await assertQueued(api, submitted);
+  assert.deepEqual(child.commands, [{ id: submitted.id, command: batchRequirementDocument }]);
+  const reply = { v: 1, ok: true, result: { request_id: requestId, records: {
+    document: recordId, requirements: [roleId, requestId],
+  } } };
+  child.reply(submitted.id, reply);
+  assert.deepEqual(await stream.next(), { type: 'reply', id: submitted.id, reply });
 });
 
 async function openStream(t, api, headers = {}) {

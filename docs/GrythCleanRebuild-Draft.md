@@ -4,8 +4,8 @@ Status **acceptance review pending**.
 
 The operator requested a clean rebuild and independent review of every Gyld
 viewer plugin. The superseded implementation and tests serve as behavior
-references. The startup chain registers eleven tools. Each declares a static
-plugin Grip and uses Gryth ToolDef. Plugin view modules render Grip state,
+references. The startup chain registers thirteen tools under eleven static
+plugin Grips. Each tool uses Gryth ToolDef. Plugin view modules render Grip state,
 send Grip intents, and handle DOM events. Tab state, permissions, command
 construction, catalog I/O and persistence belong in the Tap modules. The
 tool link fields belong to Gryth's live tab context. The viewer uses the
@@ -32,8 +32,10 @@ a record is retargeted.
 | Folder Explorer | Full outline, scoped folder opening and type count action; host placement implemented behind Grip intents | Write suite opens Folder Explorer and follows a folder/type count. |
 | Folder Results | Same source folder pages, separate type projection, navigation and result reuse | Write suite observes only the requested type from a mixed folder. |
 | Sessions | Shared scoped live read, per-tab page demand in Glial, highlight from link, open linked task | Read suite verifies pagination reload and per-handle isolation, retarget and exact task link. |
-| Tasks | Title order and supplier filter, per-tab editor and private drafts, scoped reads/history, status permission, detached receipt recovery | Write suite covers equal/different destinations, move, reload, live retarget, dirty-status gate, denied persistence, and exact retry after close. |
-| Documents | Live list, section and requirements distinction, Glial draft revisions, native worker behind a read Tap | Write suite opens an existing Design, renders DOT and checks the updated section payload and revision. |
+| Task List | Title order, server-side obsolete exclusion, scoped result sharing, private filter and page demand | Focused Chrome covers list context across row and New actions, reuse, independent scopes and reload. |
+| Task Viewer/Editor | Record destination link, private Glial drafts, status and history, direct editor Grip lookups, durable receipt reconciliation | Write and recovery suites cover move, reload, cancellation without a command, status eligibility and exact recovery. |
+| Document List | Scoped document reads, independent page demand and links to record panes | Focused Chrome covers open, reuse and new-record behavior. |
+| Document Viewer/Editor | Record destination, direct editor Grip lookups, section diagrams, linked-requirement revision checks and atomic batch saves | Focused Chrome covers move/reload and linked requirements. Supplier tests cover the atomic commit, conflicts, recovery and reopen. |
 | Activity | Live outputs and link intents, independent tab page demand | Read suite verifies exact links and two live tabs sharing one catalog read. |
 | Release checklist | Live list and per-tab page demand | Read suite verifies the checklist from its own registered context. |
 | Connection, recovery and opt-in Assistance | Root presentation and intents, private local writer, durable journal before writes, Glade gateway, dev-only inspection | Both suites exercise shared root behavior. Unit tests cover the gateway and Assistance transport. A read-only Windows smoke uses the disposable Alpha 5 catalog. |
@@ -45,7 +47,7 @@ Windows read smoke uses the local-worker preview. A native Glade-node
 end-to-end run is a separate integration witness and requires the node and
 supplier binaries. Existing upstream Settings is rendered by Gryth.
 
-Run `npm test`, `npm run build`, and the two browser scripts documented
+Run `npm test`, `npm run build`, and the browser scripts documented
 in the README. Verify against one settled viewer tree. Inspect the actual
 view-to-Tap-to-supplier and Glial recovery paths, including each tool above.
 
@@ -62,4 +64,4 @@ The supplier in this scenario is a fixture, but the tab allocation and
 reaper are the dependency's production code. The requested scope makes
 Gryth reference-only. A change to the shell's identity or retirement
 semantics needs a decision at that boundary before introducing any viewer
-machinery that substitutes for it.
+machinery that substitutes for it. The operator deferred this work to Gryth #3.

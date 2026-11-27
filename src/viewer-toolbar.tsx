@@ -4,9 +4,10 @@ import { useGrip } from '@owebeeone/grip-react';
 import type { ComponentType } from 'react';
 import { CONNECTION_STATUS, CONNECT, DISCONNECT, REFRESH_CONNECTION, COPY_SESSION_LINK } from './catalog-connection';
 import { READ_RESULT, READ_STATUS, READ_REFRESH } from './catalog-reads';
-import { PENDING, RECOVER, RECOVERY_MESSAGE } from './catalog-writes';
+import { OPEN_RECOVERED, PENDING, RECOVER, RECOVERY_MESSAGE } from './catalog-writes';
 import { ACCESS, ACCESS_MODIFIER, SHOW_HANDLES } from './viewer-toolbar-taps';
 import { TOOL } from './tool-links';
+import { OPEN_RECORD_LINK } from './record-navigation-taps';
 
 export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
   const service = useGrip(CONNECTION_STATUS);
@@ -14,6 +15,7 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
   const state = useGrip(READ_STATUS)?.state;
   const refresh = useGrip(READ_REFRESH);
   const open = useGrip(DESKTOP_OPEN_TOOL);
+  const openRecord = useGrip(OPEN_RECORD_LINK);
   const desk = useGrip(DESKTOP_CURRENT) ?? 1;
   const handles = useGrip(SHOW_HANDLES);
   const token = useGrip(ACCESS) ?? '';
@@ -39,8 +41,8 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
         <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.documents, params })}>Open live Documents</button>
         <button onClick={sessionLink}>Copy session link</button>
         {metadata?.read_only === false && <>
-          <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.tasks, params: { ...params, create: true } })}>New live task</button>
-          <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.documents, params: { ...params, create: true } })}>New live document</button>
+          <button disabled={service.selecting} onClick={() => openRecord?.({ toolId: TOOL.taskRecord })}>New live task</button>
+          <button disabled={service.selecting} onClick={() => openRecord?.({ toolId: TOOL.documentRecord })}>New live document</button>
         </>}
         {service.requiresToken && <button onClick={disconnect}>Disconnect</button>}
         {Inspection && <Inspection />}
@@ -70,14 +72,16 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
 function PendingSaves() {
   const saves = useGrip(PENDING);
   const action = useGrip(RECOVER);
+  const open = useGrip(OPEN_RECOVERED);
   const message = useGrip(RECOVERY_MESSAGE);
   if (!saves?.length && !message) return null;
   return <section className="gyld-connection" aria-label="Pending saves">
     <strong>Pending saves</strong>
     {saves?.map(item => <div key={item.requestId} className="gyld-actions">
       <span>{item.operation}</span>
-      <button onClick={() => action?.(item.requestId, false)}>Check receipt</button>
-      <button onClick={() => action?.(item.requestId, true)}>Retry same save</button>
+      {item.confirmed ? <span>Confirmed</span> : <button onClick={() => action?.(item.requestId, false)}>Check receipt</button>}
+      {item.retry && <button onClick={() => action?.(item.requestId, true)}>Retry same save</button>}
+      {item.open && <button onClick={() => open?.(item.requestId)}>Open saved {item.open}</button>}
     </div>)}
     {message && <span role="status">{message}</span>}
   </section>;

@@ -150,18 +150,44 @@ try {
   await wait('live Sessions retarget', `document.querySelector('strong[aria-current="true"]')?.textContent === 'First session'`);
   assert.equal(await evaluate(`featureProbe.same(${JSON.stringify(sessionTab)})`), true);
   await click('Open linked task');
-  await wait('linked session opens its task', `featureProbe.hasLink(featureProbe.tool.tasks, 'task-b')`);
+  await wait('linked session opens its task', `featureProbe.hasLink(featureProbe.tool.taskRecord, 'task-b')`);
 
   await evaluate('featureProbe.open(featureProbe.tool.activity)');
   await wait('activity outputs', contains('Build results'));
   await click('Open task');
   await click('Open document');
-  await wait('activity opens the right task', `featureProbe.hasLink(featureProbe.tool.tasks, 'task-a')`);
-  await wait('activity opens the right document', `featureProbe.hasLink(featureProbe.tool.documents, 'doc-a')`);
+  await wait('activity opens the right task', `featureProbe.hasLink(featureProbe.tool.taskRecord, 'task-a')`);
+  await wait('activity opens the right document', `featureProbe.hasLink(featureProbe.tool.documentRecord, 'doc-a')`);
   await evaluate('featureProbe.open(featureProbe.tool.activity)');
   await wait('second Activity pane', 'featureProbe.sameToolCount(featureProbe.tool.activity) === 2');
   await wait('second Activity pane renders the same result', `document.querySelectorAll('[data-gryth-tool="gyld.activity"] li.gyld-row').length === 2`);
   assert.equal(await evaluate(`featureProbe.calls.filter(([, request]) => request.args?.view === 'activity').length`), 1);
+  await evaluate('featureProbe.watchWorkspace(); featureProbe.open(featureProbe.tool.handles)');
+  await wait('initial reads while configured workspace watch is silent', `featureProbe.calls.some(([key, event]) => key === 'workspace' && event === 'workspace waiting') &&
+    featureProbe.calls.some(([key, request]) => key === 'workspace' && request.args?.view === 'activity') &&
+    ${contains('Proof project')} && ${contains('Workspace handle 0')}`);
+  await evaluate('featureProbe.publishWorkspaceChange(false, true)');
+  await wait('handle-only update refreshes handles', contains('Workspace handle 1'));
+  const activityReads = `featureProbe.calls.filter(([key, request]) => key === 'workspace' && request.args?.view === 'activity').length`;
+  assert.equal(await evaluate(activityReads), 1);
+  await evaluate('featureProbe.publishWorkspaceChange(true, false)');
+  await wait('data update refreshes both matching Activity panes', `document.querySelectorAll('[data-gryth-tool="gyld.activity"] li.gyld-row').length === 2 && ${contains('Live build 1')}`);
+  assert.equal(await evaluate(activityReads), 2);
+  await evaluate('featureProbe.open(featureProbe.tool.handleExplorer)');
+  const explorer = await wait('Handle Explorer tab', 'featureProbe.tab(featureProbe.tool.handleExplorer)');
+  const graph = `document.querySelector('[aria-label="Handle hierarchy"]')`;
+  const graphWidth = `Number(${graph}?.querySelector('svg')?.getAttribute('viewBox')?.split(' ')[2])`;
+  await evaluate(`featureProbe.resize(${JSON.stringify(explorer)}, 780, 570)`);
+  const wide = await wait('wide Handle Explorer layout', `(${graphWidth} > 40 ? ${graphWidth} : null)`);
+  await wait('Handle Explorer parent links', `${graph}?.querySelectorAll('path[data-parent-id="workspace"][data-child-id]').length === 2`);
+  await evaluate(`featureProbe.resize(${JSON.stringify(explorer)}, 295, 460)`);
+  const narrow = await wait('responsive Handle Explorer resize', `(${graphWidth} < 28 ? ${graphWidth} : null)`);
+  assert.ok(wide > narrow + 12);
+  await wait('readable non-overlapping cards at narrow width', `(() => {
+    const cards = [...${graph}.querySelectorAll('[data-handle-id]')].map(el => el.getBoundingClientRect());
+    return cards.length === 3 && cards.every(card => card.width > 100 && card.height > 50)
+      && cards.every((a, index) => cards.slice(index + 1).every(b => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+  })()`);
   assert.deepEqual(errors, []);
   console.log('Concepts, Sessions, Activity, and Release checklist passed in the Gryth desktop.');
 } finally {
