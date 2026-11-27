@@ -10,6 +10,7 @@ const COMMAND = '/api/gyld/command';
 const STREAM = '/api/gyld/stream';
 const SELECTION = '/api/gyld/selection';
 const CONCEPTS = '/api/gyld/concepts/stream';
+const WORKSPACE_WATCH = '/api/gyld/workspace/stream';
 const VIEWER_SESSION_HEADER = 'x-gyld-viewer-session';
 const REQUEST_LIMIT = 1024 * 1024;
 const REPLY_LIMIT = 2 * 1024 * 1024;
@@ -122,7 +123,7 @@ const commands = {
   },
   'task.get': { required: { record_id: isUuid } },
   'task.history': { required: { record_id: isUuid }, optional: { after: isUuid } },
-  'task.list': { required: {}, optional: { after: isText, order: value => value === 'title' } },
+  'task.list': { required: {}, optional: { after: isText, order: value => value === 'title', hide_obsolete: isBoolean } },
   'handle.list': { required: {}, optional: { after: isUuid } },
   'document.get': { required: { record_id: isUuid } },
   'document.requirements': { required: { record_id: isUuid }, optional: { after: isUuid, expected_revision: hasContent } },
@@ -630,16 +631,16 @@ async function changeSelection(req, res, streams, selections, sessionId, scope) 
   }
 }
 
-function openConceptWatch(res, mount, startWatch, watches, scope, selection) {
-  if (watches.size >= STREAM_LIMIT) {
-    sendError(res, 429, 'busy', 'Close another Concepts watch first.');
+function openWatch(res, mount, startWatch, watches, scope, selection, path) {
+  if (watches.size >= 2 * STREAM_LIMIT) {
+    sendError(res, 429, 'busy', 'Close another Gyldan watch first.');
     return;
   }
   let child;
   try {
     child = startWatch(mount);
   } catch {
-    sendError(res, 503, 'unavailable', 'The Concepts reader could not start.');
+    sendError(res, 503, 'unavailable', 'The Gyldan reader could not start.');
     return;
   }
   const watch = { scope, close };
@@ -681,7 +682,10 @@ function openConceptWatch(res, mount, startWatch, watches, scope, selection) {
   child.stderr?.resume();
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
   res.flushHeaders();
-  child.stdin.end(JSON.stringify({ v: 1, op: 'workspace.list', args: { view: 'concepts' },
+  const request = path === CONCEPTS
+    ? { op: 'workspace.list', args: { view: 'concepts' } }
+    : { op: 'workspace.watch', args: {} };
+  child.stdin.end(JSON.stringify({ v: 1, ...request,
     ...(selection.handleId === null ? {} : { handle_id: selection.handleId }) }) + '\n');
 }
 
@@ -710,7 +714,8 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
   let submitting = 0;
   return (req, res, next) => {
     const path = req.url?.split('?', 1)[0];
-    if (path !== CONFIG && path !== COMMAND && path !== STREAM && path !== SELECTION && path !== CONCEPTS) {
+    const watchPath = path === CONCEPTS || path === WORKSPACE_WATCH;
+    if (path !== CONFIG && path !== COMMAND && path !== STREAM && path !== SELECTION && !watchPath) {
       next();
       return;
     }
@@ -731,7 +736,7 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
         send(res, 200, {
           available: true, authorized: true, mountId, label, roles,
           ...(localAccess ? { requiresToken: false } : {}),
-          ...(startWatch ? { conceptsWatch: true } : {}),
+          ...(startWatch ? { conceptsWatch: true, workspaceWatch: true } : {}),
         });
       } else {
         send(res, 200, mount ? { available: true, authorized: false } : { available: false });
@@ -740,7 +745,7 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
     }
     let desktopId;
     let expectedRevision;
-    if (path === SELECTION || path === CONCEPTS) {
+    if (path === SELECTION || watchPath) {
       const query = new URLSearchParams(req.url.slice(path.length));
       const value = query.get('desktopId');
       desktopId = Number(value);
@@ -748,7 +753,7 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
         sendError(res, 400, 'invalid_request', 'Choose a valid Gryth desktop.');
         return;
       }
-      if (path === CONCEPTS) {
+      if (watchPath) {
         const revision = query.get('selectionRevision');
         expectedRevision = Number(revision);
         if (revision === null || !/^[0-9]+$/.test(revision) || !Number.isSafeInteger(expectedRevision)) {
@@ -773,14 +778,14 @@ export function createGateway(mount, startChild = launchGlade, startWatch = moun
     const scope = desktopId === undefined ? undefined : desktopScope(sessionId, desktopId);
     if (path === STREAM) {
       openStream(res, mount, streams, startChild, sessionId);
-    } else if (path === CONCEPTS) {
+    } else if (watchPath) {
       const selection = selections.get(scope);
       if (!startWatch) {
-        sendError(res, 503, 'unavailable', 'The Concepts watch is not configured.');
+        sendError(res, 503, 'unavailable', 'The Gyldan watch is not configured.');
       } else if (selection.revision !== expectedRevision) {
         sendError(res, 409, 'selection_changed', 'The desktop’s active handle changed.');
       } else {
-        openConceptWatch(res, mount, startWatch, watches, scope, selection);
+        openWatch(res, mount, startWatch, watches, scope, selection, path);
       }
     } else if (path === SELECTION && req.method === 'GET') {
       send(res, 200, selections.get(scope));

@@ -1,3 +1,4 @@
+import { frames } from './ndjson';
 import { VIEWER_SESSION_HEADER } from './viewer-session';
 
 export type WorkspaceView = 'documents' | 'folders' | 'folder-entries' | 'sessions' | 'concepts' | 'activity' | 'release';
@@ -286,31 +287,7 @@ export class GyldStream {
     if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('application/x-ndjson')) {
       throw unavailable();
     }
-    const reader = response.body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true })).getReader();
-    let partial = '';
-    try {
-      while (true) {
-        const chunk = await reader.read();
-        if (chunk.done) {
-          break;
-        }
-        partial += chunk.value;
-        let end = partial.indexOf('\n');
-        while (end !== -1) {
-          if (end > MAX_FRAME_LENGTH) {
-            throw unavailable();
-          }
-          this.receive(partial.slice(0, end));
-          partial = partial.slice(end + 1);
-          end = partial.indexOf('\n');
-        }
-        if (partial.length > MAX_FRAME_LENGTH) {
-          throw unavailable();
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    for await (const line of frames(response.body, MAX_FRAME_LENGTH)) this.receive(line);
     this.close();
   }
 }

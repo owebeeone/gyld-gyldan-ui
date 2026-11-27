@@ -1,0 +1,135 @@
+import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
+import { useGrip } from '@owebeeone/grip-react';
+import { TOOL, locationLink } from '../tool-links';
+import type { IndexedViewer } from '../indexed-viewer';
+import { tasksTabTaps, TASK, TASK_INTENT, TASK_REPORT, TASK_MORE, statuses, type Intent, type Draft, type Task, type History } from './clean-tasks-taps';
+import { READ_RESULT, READ_STATUS, READ_REFRESH } from '../catalog-reads';
+import { CONNECTION_STATUS, SELECT_HANDLE } from '../catalog-connection';
+import { RecordHandles } from '../record-handles';
+import { writeFolderDrag } from '../folder-drag';
+import '../live-records.css';
+
+
+export const TASKS_PLUGIN = defineGrip<GrythPlugin>('Gyld.Tasks.Plugin');
+
+export function registerCleanTasks(storage: IndexedViewer) {
+  addEntry(TASKS_PLUGIN, { tools: {
+    [TOOL.tasks]: { label: 'Tasks', role: 'detail', defaultSize: { w: 660, h: 560 },
+      linkFields: [locationLink], windowComponent: Tasks, tabTaps: tabId => tasksTabTaps(storage, tabId),
+    },
+  } });
+}
+
+function Tasks() {
+  const view = useGrip(TASK);
+  const act = useGrip(TASK_INTENT);
+  const report = useGrip(TASK_REPORT);
+  const connection = useGrip(CONNECTION_STATUS);
+  const data = useGrip(READ_RESULT);
+  const readState = useGrip(READ_STATUS)?.state;
+  const refresh = useGrip(READ_REFRESH);
+  const more = useGrip(TASK_MORE);
+  const select = useGrip(SELECT_HANDLE);
+  if (!view || !act) return <section className="gyld-view"><h2>Tasks</h2><p>Connect to Gyldan to view tasks.</p></section>;
+  const disabled = report?.busy || connection?.selecting;
+  const tasks = (data?.list?.tasks ?? []) as Task[];
+  const history = (data?.history?.events ?? []) as History[];
+  const task = view.task;
+  return <section className="gyld-view">
+    <header className="gyld-view-header"><div><h2>Tasks</h2><p>{view.handleLabel ?? view.project}</p></div>
+      {!view.draft && <div className="gyld-actions">
+        {view.selected && <button disabled={disabled} onClick={() => act({ kind: 'back' })}>Back to tasks</button>}
+        {view.writable && <button disabled={disabled} onClick={() => act({ kind: 'new' })}>New Task</button>}
+      </div>}
+    </header>
+    {report?.message && <p role="status">{report.message}</p>}
+    {report?.error && <p role="alert">{report.error}</p>}
+    {readState?.type === 'error' && <p role="alert">{readState.error.message} <button onClick={() => refresh?.retry(true)}>Retry</button></p>}
+    {view.draft ? <TaskEditor draft={view.draft} task={task} act={act} history={history}
+      roles={connection?.mount?.roles ?? []} disabled={Boolean(disabled)} detailsDirty={view.detailsDirty} more={data?.history?.next_after ? more : undefined} />
+      : view.selected ? task ? <section className="gyld-section" aria-label="Task details">
+        <h3>{task.title ?? 'Untitled task'}</h3><RecordHandles record={task} />
+        <p>{task.status}</p><p className="gyld-record-instructions">{task.instructions}</p>
+        <dl className="gyld-fields"><dt>Role</dt><dd>{connection?.mount?.roles.find(role => role.id === task.role_id)?.label ?? task.role_id}</dd>
+          <dt>Record ID</dt><dd><code>{task.id}</code></dd><dt>Revision</dt><dd>{task.revision}</dd>
+          {task.review_required && <><dt>Review</dt><dd>Required</dd></>}</dl>
+        <button disabled={disabled} onClick={() => act({ kind: 'edit' })}>Edit task</button>
+      </section> : <p role="status">Opening task…</p>
+      : <section className="gyld-section" aria-label="Project tasks">
+        <h3>Project tasks</h3>
+        <div className="gyld-actions"><label><input type="checkbox" checked={view.hide}
+          onChange={event => act({ kind: 'filter', value: event.currentTarget.checked })} /> Hide obsolete tasks</label>
+          <button onClick={() => refresh?.refresh(true)}>Refresh tasks</button></div>
+        {data?.list ? tasks.length ? <ul className="gyld-list">{tasks.map(row => <li className="gyld-row" key={row.id}>
+          <div className="gyld-row-main"><button disabled={disabled} draggable={view.writable && !disabled}
+            onDragStart={event => writeFolderDrag(event, view.mountId, row.id)} onClick={() => act({ kind: 'open', id: row.id })}>
+            {row.title ?? 'Untitled task'}</button> <RecordHandles record={row} /></div>
+          <span className="gyld-badge">{row.status}</span>
+          {row.present_in?.slice(0, -1).map((handle, index) => <button key={handle.id} type="button"
+            aria-label={`Switch to ${handle.label}`} disabled={disabled}
+            onClick={() => { void select?.(handle.mounted ? null : handle.id).catch(() => {}); }}>
+            {handle.label}{row.differs_from_parent && index === (row.present_in?.length ?? 0) - 2 ? '*' : ''}
+          </button>)}
+        </li>)}</ul> : <p>{view.hide ? 'No tasks match the filter.' : 'This project has no tasks.'}</p>
+          : <p role="status">Loading project tasks…</p>}
+        {Boolean(data?.list?.next_after) && <button onClick={more}>Load more tasks</button>}
+        <form className="gyld-record-form" onSubmit={event => { event.preventDefault(); act({ kind: 'open-id' }); }}>
+          <label>Record ID<input value={view.openId} onChange={event => act({ kind: 'uuid', value: event.currentTarget.value })} /></label>
+          <button type="submit">Open task</button>
+        </form>
+      </section>}
+  </section>;
+}
+
+function TaskEditor({ act, draft, task, history, roles, disabled, more, detailsDirty }: {
+  act: (intent: Intent) => void; draft: Readonly<Draft>; task?: Task; history: History[];
+  roles: Array<{ id: string; label: string }>; disabled: boolean; detailsDirty: boolean; more?: () => void;
+}) {
+  const creating = !draft.baseline;
+  const canEdit = creating || task?.editable === true;
+  const change = (field: 'title' | 'instructions' | 'role' | 'note' | 'reason', value: string) => act({ kind: 'input', field, value });
+  return <section className="gyld-section" aria-label={creating ? 'New task' : 'Edit task'}>
+    <h3>{creating ? 'New Task' : `Edit ${task?.title ?? 'task'}`}</h3>
+    <form className="gyld-record-form" onSubmit={event => {
+      event.preventDefault();
+      act({ kind: draft.transition ? 'save-status' : canEdit ? 'save' : 'done' });
+    }}>
+      <fieldset disabled={disabled}><label>Title<input readOnly={!canEdit} value={draft.title} required
+        onChange={event => change('title', event.currentTarget.value)} /></label>
+        <label>Instructions<textarea readOnly={!canEdit} value={draft.instructions} required
+          onChange={event => change('instructions', event.currentTarget.value)} /></label>
+        {creating && <><label>Role<select value={draft.role} onChange={event => change('role', event.currentTarget.value)}>
+          {roles.map(role => <option value={role.id} key={role.id}>{role.label}</option>)}</select></label>
+          <label className="gyld-record-check"><input type="checkbox" checked={draft.review}
+            onChange={event => act({ kind: 'review', value: event.currentTarget.checked })} /> Require review</label></>}
+        {!creating && <section aria-label="Task status">
+          <h4>Status</h4><p>{task?.status}</p>
+          {task?.review_required && !task.status_actions?.includes('completed') && <p>Completion requires review.</p>}
+          {task?.status_actions?.map(status => <button type="button" disabled={detailsDirty}
+            key={status} onClick={() => act({ kind: 'status', value: status })}>{statuses[status]}</button>)}
+          {draft.transition && <><label>Reason (optional)<textarea value={draft.reason}
+            onChange={event => change('reason', event.currentTarget.value)} /></label>
+            <button type="button" onClick={() => act({ kind: 'status' })}>Cancel status change</button></>}
+        </section>}
+        <div className="gyld-actions">
+          {(canEdit || draft.transition) && <button type="submit">{draft.transition ? 'Save status' : creating ? 'Create task' : 'Save task'}</button>}
+          {!creating && <button type="button" onClick={() => act({ kind: 'reload' })}>Reload task</button>}
+          {!draft.transition && <button type="button" onClick={() => act({ kind: 'done' })}>{creating ? 'Cancel' : 'Done'}</button>}
+        </div>
+      </fieldset>
+    </form>
+    {!creating && <section aria-label="Task history"><h4>History</h4>
+      {!task?.history_available ? <p>Task history is unavailable on this handle.</p>
+        : history.length ? <ul className="gyld-list">{history.map(item => <li key={item.id}>
+          <time>{item.recorded_at}</time> · {item.author}{item.status && <p>{item.previous_status} → {item.status}</p>}
+          {item.note && <p>{item.note}</p>}</li>)}</ul> : <p>No history yet.</p>}
+      {more && <button onClick={more}>Load more history</button>}
+      {task?.can_add_note && <form className="gyld-record-form" onSubmit={event => {
+        event.preventDefault(); act({ kind: 'add-note' });
+      }}><label>History note<textarea value={draft.note} disabled={disabled}
+        onChange={event => change('note', event.currentTarget.value)} /></label>
+        <button disabled={disabled || !draft.note.trim()} type="submit">Add note</button>
+      </form>}
+    </section>}
+  </section>;
+}

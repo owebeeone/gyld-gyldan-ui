@@ -1,70 +1,70 @@
 import { Desktop, registerDesktopTaps } from '@grythjs/desktop';
-import { grok, main, PluginRegistryTap, WORKSPACE_NAME } from '@grythjs/plugin-api';
+import { grok, main, PluginRegistryTap } from '@grythjs/plugin-api';
 import { registerSettingsTaps } from '@grythjs/plugin-settings';
-import { createAtomValueTap, GripProvider } from '@owebeeone/grip-react';
-import { useEffect } from 'react';
+import { GripProvider, useGrip } from '@owebeeone/grip-react';
 import { createRoot } from 'react-dom/client';
-import { GyldConnectionProvider, useGyldConnection } from './live-connection';
-import { ConnectionBar } from './connection-bar';
-import { TOOL } from './links';
-import { useWorkspaceMetadata, WorkspaceMetadataProvider } from './workspace-views';
-import { openViewerSession } from './viewer-session';
-import './plugins/handles';
-import './plugins/handle-explorer';
-import './plugins/concepts';
-import './plugins/folders';
-import './plugins/folder-explorer';
-import './plugins/folder-results';
-import './plugins/sessions';
-import './plugins/tasks';
-import './plugins/documents';
-import './plugins/activity';
-import './plugins/release';
+import type { ComponentType } from 'react';
+import { browserSession } from './browser-session';
+import { connectionTaps, CONNECTION_STATUS } from './catalog-connection';
+import { catalogReadTaps } from './catalog-reads';
+import { catalogWriteTaps } from './catalog-writes';
+import { folderNavigationTaps } from './folder-navigation-taps';
+import { openIndexedViewer } from './indexed-viewer';
+import { registerCleanActivity } from './plugins/clean-activity';
+import { registerCleanConcepts } from './plugins/clean-concepts';
+import { registerCleanDocuments } from './plugins/clean-documents';
+import { registerCleanFolders } from './plugins/clean-folders';
+import { registerCleanHandles } from './plugins/clean-handles';
+import { registerCleanRelease } from './plugins/clean-release';
+import { registerCleanSessions } from './plugins/clean-sessions';
+import { registerCleanTasks } from './plugins/clean-tasks';
+import { TOOL } from './tool-links';
+import { viewerToolbarTaps } from './viewer-toolbar-taps';
+import { ViewerToolbar } from './viewer-toolbar';
 import './viewer.css';
 
-grok.registerTap(PluginRegistryTap);
-const workspaceName = createAtomValueTap(WORKSPACE_NAME, { initial: 'Gyld on Gyldan' });
-grok.registerTap(workspaceName);
-registerSettingsTaps(grok);
-function Workspace() {
-  const { desktopVisible } = useGyldConnection();
-  const { metadata } = useWorkspaceMetadata();
-  const title = metadata?.project.title?.trim() || 'Gyld on Gyldan';
-  useEffect(() => {
-    workspaceName.set(title);
-  }, [title]);
+function Workspace({ Inspection }: { Inspection?: ComponentType }) {
+  const status = useGrip(CONNECTION_STATUS)?.status;
   return <div className="gyld-workspace">
-    <ConnectionBar />
-    {desktopVisible && <div className="gyld-desktop"><Desktop /></div>}
+    <ViewerToolbar Inspection={Inspection} />
+    {status === 'ready' && <div className="gyld-desktop"><Desktop /></div>}
   </div>;
 }
 
 export async function boot(root: HTMLElement) {
-  const viewerSessionId = await openViewerSession();
+  const { sessionId, pageId } = await browserSession();
+  const storage = await openIndexedViewer(pageId);
+  grok.registerTap(PluginRegistryTap);
+  registerSettingsTaps(grok);
+  registerCleanHandles(storage);
+  registerCleanFolders(storage);
+  registerCleanTasks(storage);
+  registerCleanDocuments(storage);
+  registerCleanConcepts(storage);
+  registerCleanSessions(storage);
+  registerCleanActivity(storage);
+  registerCleanRelease(storage);
   registerDesktopTaps(grok, {
-    entry: `gyld-live-project:${viewerSessionId}`,
+    entry: `gyld-live-project:${pageId}`, persistence: storage.desktop,
     foundation: {
-      layout: {
-        id: 'root', size: 100, direction: 'row',
-        children: [
-          { id: 'navigation', size: 25 },
-          { id: 'detail', size: 46 },
-          { id: 'activity', size: 29 },
-        ],
-      },
-      designate: {},
-      fallback: 'detail',
+      layout: { id: 'root', size: 100, direction: 'row', children: [
+        { id: 'navigation', size: 25 }, { id: 'detail', size: 46 }, { id: 'activity', size: 29 },
+      ] },
+      designate: {}, fallback: 'detail',
     },
     locked: true,
     tools: [{ toolId: TOOL.handles }, { toolId: TOOL.tasks }, { toolId: TOOL.release }],
   });
-  createRoot(root).render(
-    <GripProvider grok={grok} context={main}>
-      <GyldConnectionProvider viewerSessionId={viewerSessionId}>
-        <WorkspaceMetadataProvider>
-          <Workspace />
-        </WorkspaceMetadataProvider>
-      </GyldConnectionProvider>
-    </GripProvider>,
-  );
+  connectionTaps(sessionId);
+  catalogReadTaps();
+  catalogWriteTaps(storage);
+  folderNavigationTaps();
+  viewerToolbarTaps();
+  let Inspection: ComponentType | undefined;
+  if (import.meta.env.DEV && __GYLD_ASSISTANCE__) {
+    const [{ inspectionTaps }, view] = await Promise.all([import('./debug/inspection-taps'), import('./debug/inspection-view')]);
+    inspectionTaps();
+    Inspection = view.InspectionView;
+  }
+  createRoot(root).render(<GripProvider grok={grok} context={main}><Workspace Inspection={Inspection} /></GripProvider>);
 }

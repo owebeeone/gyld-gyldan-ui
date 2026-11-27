@@ -168,7 +168,16 @@ write. **Stop sharing** ends either grant.
 
 ## Verification
 
-`npm test` runs the gateway and Assistance transport tests. The browser
+`npm test` runs the Gryth plugin boundary, gateway, and Assistance transport tests.
+The focused browser suites use real Gryth contexts, Grip Taps and Glial IndexedDB
+with fixture catalog responses.
+
+```sh
+node tests/clean-read-plugins.browser.mjs /path/to/chrome
+node tests/clean-writes.browser.mjs /path/to/chrome
+```
+
+The live browser
 smoke test requires Chrome, the Glade node and supplier binaries, and a Python
 environment with Gyldan Native Shared available. It creates its own catalog.
 

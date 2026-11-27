@@ -25,7 +25,7 @@ function exposed({ grip, path }: ValueLocation) {
   if (scalarGrips.has(grip)) {
     return path.length === 0;
   }
-  if (grip === 'Gyld.ViewLocation') {
+  if (grip === 'Gyld.Destination') {
     return path.length === 0 || (path.length === 1 && locationFields.has(path[0]));
   }
   if (grip !== 'Desktop.TabLinks') {

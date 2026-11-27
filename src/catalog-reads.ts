@@ -1,0 +1,174 @@
+import { defineGrip, grok } from '@grythjs/plugin-api';
+import { createAtomValueTap, createAsyncStreamMultiTap, createAsyncValueTap, createFunctionTap, type AsyncRequestState, type AsyncTapController, type DestinationParams } from '@owebeeone/grip-react';
+import { CATALOG, type Catalog } from './catalog-connection';
+import { GyldCommandError, type GyldRequest } from './live-stream';
+
+export type ReadPlan = Record<string, { request: Omit<GyldRequest, 'v' | 'request_id'>; pages?: number | 'all'; rows?: string; when?: { result: string; field: string; value: string | boolean } }>;
+export type CatalogData = Readonly<Record<string, Record<string, unknown>>>;
+export const READ_PLAN = defineGrip<ReadPlan>('Gyld.Catalog.ReadPlan');
+export const READ_RESULT = defineGrip<CatalogData | undefined>('Gyld.Catalog.ReadResult');
+const READ_PAYLOAD = defineGrip<Readonly<{ key: string; data: CatalogData }>>('Gyld.Catalog.ReadPayload');
+export const READ_STATUS = defineGrip<AsyncRequestState>('Gyld.Catalog.ReadStatus');
+export const READ_REFRESH = defineGrip<AsyncTapController>('Gyld.Catalog.Refresh');
+const CHANGED = defineGrip<Readonly<{ scope: string; sequence: number; handles: number }>>('Gyld.Catalog.Changed');
+
+export const CONCEPTS_ENABLED = defineGrip<boolean>('Gyld.Concepts.Watch', false);
+export const CONCEPTS_RESTART = defineGrip<number>('Gyld.Concepts.Restart', 0);
+export const CONCEPTS_RECONNECT = defineGrip<() => void>('Gyld.Concepts.Reconnect');
+export const CONCEPTS_RESULT = defineGrip<ReadonlyArray<Record<string, unknown>>>('Gyld.Concepts.Live');
+export const CONCEPTS_PROBLEM = defineGrip<string>('Gyld.Concepts.StreamProblem');
+
+export function catalogReadTaps() {
+  let catalogVersion = 0;
+  const restart = createAtomValueTap(CONCEPTS_RESTART, { initial: 0 });
+  grok.registerTap(restart);
+  grok.registerTap(createAtomValueTap(CONCEPTS_RECONNECT, { initial: () => restart.update(value => value + 1) }));
+  grok.registerTap(createAsyncStreamMultiTap({
+    provides: [CHANGED],
+    destinationParamGrips: [CATALOG],
+    requestKeyOf: p => p.get(CATALOG)?.key,
+    async *subscribe(p, signal) {
+      const catalog = p.get(CATALOG)!;
+      let handles = 0;
+      let sequence = ++catalogVersion;
+      if (!catalog.mount.workspaceWatch) { yield { scope: catalog.key, sequence, handles }; return; }
+      for await (const event of catalog.watch('workspace', signal)) {
+        if (event.type !== 'change') continue;
+        if (event.handles === true) handles++;
+        if (event.data === true) sequence = ++catalogVersion;
+        yield { scope: catalog.key, sequence, handles };
+      }
+    },
+    mapEvent: (_p, event) => new Map([[CHANGED, Object.freeze(event)]]),
+    cleanupDelayMs: 150, cacheLatest: true, retry: { initialDelayMs: 250, maxDelayMs: 4000 },
+  }));
+
+  const readKey = (p: DestinationParams) => {
+    const plan = p.get(READ_PLAN);
+    const catalog = p.get(CATALOG);
+    const change = p.get(CHANGED);
+    if (!catalog || !plan || !change || change.scope !== catalog.key) return undefined;
+    const includesHandles = Object.values(plan).some(spec => spec.request.op === 'handle.list');
+    return JSON.stringify([planKey(catalog, plan), change.sequence, includesHandles ? change.handles : null]);
+  };
+  grok.registerTap(createAsyncValueTap({
+    provides: READ_PAYLOAD, stateGrip: READ_STATUS, controllerGrip: READ_REFRESH,
+    cacheTtlMs: 60_000, keepStaleDataOnTransition: true,
+    destinationParamGrips: [READ_PLAN, CATALOG, CHANGED],
+    requestKeyOf: readKey,
+    async fetcher(p, signal) {
+      const catalog = p.get(CATALOG)!;
+      const plan = p.get(READ_PLAN)!;
+      const result: Record<string, Record<string, unknown>> = {};
+      for (const [name, spec] of Object.entries(plan)) {
+        const gate = spec.when;
+        if (gate && result[gate.result]?.[gate.field] !== gate.value) continue;
+        result[name] = await readPages(catalog, spec, signal);
+      }
+      return Object.freeze({ key: planKey(catalog, plan), data: freeze(result) });
+    },
+  }));
+
+  grok.registerTap(createFunctionTap<{ result: typeof READ_RESULT }, {}, {
+    payload: typeof READ_PAYLOAD; plan: typeof READ_PLAN; catalog: typeof CATALOG;
+  }>({
+    provides: [READ_RESULT], destinationParamGrips: [READ_PAYLOAD, READ_PLAN, CATALOG],
+    compute({ getDestParam: get }) {
+      const catalog = get<'catalog'>(CATALOG);
+      const plan = get<'plan'>(READ_PLAN);
+      const payload = get<'payload'>(READ_PAYLOAD);
+      const current = catalog && plan && payload?.key === planKey(catalog, plan) ? payload.data : undefined;
+      return new Map([[READ_RESULT, current]]);
+    },
+  }));
+
+  grok.registerTap(createAsyncStreamMultiTap({
+    provides: [CONCEPTS_RESULT, CONCEPTS_PROBLEM],
+    destinationParamGrips: [CATALOG, CONCEPTS_ENABLED, CONCEPTS_RESTART],
+    requestKeyOf: p => p.get(CONCEPTS_ENABLED) && p.get(CATALOG)?.mount.conceptsWatch ? JSON.stringify([p.get(CATALOG)?.key, p.get(CONCEPTS_RESTART)]) : undefined,
+    async *subscribe(p, signal) {
+      const catalog = p.get(CATALOG)!;
+      const graph = new Map<string, Record<string, unknown>>();
+      let version: string | undefined;
+      try {
+        for await (const frame of catalog.watch('concepts', signal)) {
+          if (frame.type === 'heartbeat') continue;
+          const rows = frame.items as Array<Record<string, unknown>>;
+          if (!Array.isArray(rows) || typeof frame.version !== 'string'
+            || rows.some(row => typeof row?.id !== 'string')) throw new Error('Invalid Concepts stream update.');
+          if (frame.type === 'snapshot') {
+            graph.clear();
+            for (const row of rows) graph.set(row.id as string, row);
+            version = frame.version;
+          } else if (frame.type === 'delta' && version !== undefined && frame.fromVersion === version) {
+            for (const id of frame.removed as string[]) graph.delete(id);
+            for (const row of rows) graph.set(row.id as string, row);
+            version = frame.version;
+          } else if (frame.type === 'provenance') {
+            if (frame.version !== version) continue;
+            for (const row of rows) {
+              const id = row.id as string;
+              if (graph.has(id)) graph.set(id, { ...graph.get(id), ...row });
+            }
+          } else {
+            throw new Error('The Concepts stream needs a new snapshot.');
+          }
+          yield { rows: freeze([...graph.values()]) };
+        }
+      } catch (error) {
+        if (!signal.aborted) yield { rows: freeze([...graph.values()]), error: 'Reconnecting to the Concepts stream…' };
+        throw error;
+      }
+    },
+    mapEvent: (_p, event) => new Map<typeof CONCEPTS_RESULT | typeof CONCEPTS_PROBLEM, readonly Record<string, unknown>[] | string | undefined>([[CONCEPTS_RESULT, event.rows], [CONCEPTS_PROBLEM, 'error' in event ? event.error : undefined]]),
+    cleanupDelayMs: 150, cacheLatest: true, retry: { initialDelayMs: 250, maxDelayMs: 4000 },
+  }));
+}
+
+function planKey(catalog: Catalog, plan: ReadPlan) {
+  return JSON.stringify([catalog.key, Object.entries(plan).map(([name, spec]) => [name, spec.request.op,
+    Object.entries(spec.request.args).sort(([a], [b]) => a.localeCompare(b)), spec.pages, spec.rows, spec.when])]);
+}
+
+async function readPages(catalog: Catalog, spec: ReadPlan[string], signal: AbortSignal) {
+  const { request, rows, pages } = spec;
+  const key = request.op === 'handle.list' ? 'cursor' : 'next_after';
+  const first = await read(catalog, { v: 1, ...request }, signal);
+  let cursor = first[key];
+  if (!rows || typeof cursor !== 'string' || pages === undefined || pages === 1) return first;
+  const records = [...(first[rows] as Array<unknown> ?? [])];
+  const seen = new Set<string>();
+  const revisionField = request.op === 'document.sections' ? 'revision' : request.op === 'document.requirements' ? 'document_revision' : undefined;
+  const revision = revisionField === undefined ? undefined : first[revisionField];
+  for (let page = 1; cursor && typeof cursor === 'string' && (pages === 'all' || page < pages); page++) {
+    if (seen.has(cursor)) throw new Error('Gyldan repeated a page.');
+    seen.add(cursor);
+    const args = { ...request.args, after: cursor, ...(typeof revision === 'string' ? { expected_revision: revision } : {}) };
+    const next = await read(catalog, { v: 1, op: request.op, args }, signal);
+    if (revisionField && revision !== next[revisionField]) throw new Error('The document changed while loading.');
+    records.push(...(next[rows] as Array<unknown> ?? []));
+    cursor = next[key];
+  }
+  return { ...first, [rows]: records, [key]: cursor };
+}
+
+async function read(catalog: Catalog, request: GyldRequest, signal: AbortSignal) {
+  for (const delay of [150, 350, 850, undefined]) {
+    try {
+      return await catalog.invoke<Record<string, unknown>>(request, signal);
+    } catch (error) {
+      if (!(error instanceof GyldCommandError) || error.code !== 'busy' || delay === undefined) throw error;
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
+      signal.throwIfAborted();
+    }
+  }
+  throw new Error('Gyldan is busy.');
+}
+
+function freeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
