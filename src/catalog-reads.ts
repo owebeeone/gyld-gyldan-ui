@@ -2,12 +2,14 @@ import { defineGrip, grok } from '@grythjs/plugin-api';
 import { createAtomValueTap, createAsyncStreamMultiTap, createAsyncValueTap, createFunctionTap, type AsyncRequestState, type AsyncTapController, type DestinationParams } from '@owebeeone/grip-react';
 import { CATALOG, type Catalog } from './catalog-connection';
 import { GyldCommandError, type GyldRequest } from './live-stream';
+import { currentSnapshot, openReadSnapshots, type ReadSnapshot } from './catalog-snapshots';
 
 export type ReadPlan = Record<string, { request: Omit<GyldRequest, 'v' | 'request_id'>; pages?: number | 'all'; rows?: string; when?: { result: string; field: string; value: string | boolean } }>;
 export type CatalogData = Readonly<Record<string, Record<string, unknown>>>;
 export const READ_PLAN = defineGrip<ReadPlan>('Gyld.Catalog.ReadPlan');
 export const READ_RESULT = defineGrip<CatalogData | undefined>('Gyld.Catalog.ReadResult');
 const READ_PAYLOAD = defineGrip<Readonly<{ key: string; data: CatalogData }>>('Gyld.Catalog.ReadPayload');
+const SAVED_READS = defineGrip<readonly ReadSnapshot<CatalogData>[]>('Gyld.Catalog.SavedReads', []);
 export const READ_STATUS = defineGrip<AsyncRequestState>('Gyld.Catalog.ReadStatus');
 export const READ_REFRESH = defineGrip<AsyncTapController>('Gyld.Catalog.Refresh');
 const CHANGED = defineGrip<Readonly<{ scope: string; sequence: number; handles: number }>>('Gyld.Catalog.Changed');
@@ -18,7 +20,10 @@ export const CONCEPTS_RECONNECT = defineGrip<() => void>('Gyld.Concepts.Reconnec
 export const CONCEPTS_RESULT = defineGrip<ReadonlyArray<Record<string, unknown>>>('Gyld.Concepts.Live');
 export const CONCEPTS_PROBLEM = defineGrip<string>('Gyld.Concepts.StreamProblem');
 
-export function catalogReadTaps() {
+export async function catalogReadTaps(pageId: string) {
+  const snapshots = await openReadSnapshots<CatalogData>(pageId);
+  const saved = createAtomValueTap(SAVED_READS, { initial: snapshots?.entries ?? [] });
+  grok.registerTap(saved);
   let catalogVersion = 0;
   const restart = createAtomValueTap(CONCEPTS_RESTART, { initial: 0 });
   grok.registerTap(restart);
@@ -49,7 +54,7 @@ export function catalogReadTaps() {
     const change = p.get(CHANGED);
     if (!catalog || !plan || !change || change.scope !== catalog.key) return undefined;
     const includesHandles = Object.values(plan).some(spec => spec.request.op === 'handle.list');
-    return JSON.stringify([planKey(catalog, plan), change.sequence, includesHandles ? change.handles : null]);
+    return planKey(catalog.key, plan) + '\n' + JSON.stringify([change.sequence, includesHandles ? change.handles : null]);
   };
   grok.registerTap(createAsyncValueTap({
     provides: READ_PAYLOAD, stateGrip: READ_STATUS, controllerGrip: READ_REFRESH,
@@ -65,20 +70,39 @@ export function catalogReadTaps() {
         if (gate && result[gate.result]?.[gate.field] !== gate.value) continue;
         result[name] = await readPages(catalog, spec, signal);
       }
-      return Object.freeze({ key: planKey(catalog, plan), data: freeze(result) });
+      signal.throwIfAborted();
+      const data = freeze(result);
+      if (snapshots && catalog.snapshotScope !== undefined) {
+        const key = planKey(catalog.snapshotScope, plan);
+        saved.set(snapshots.save({ key, data, savedAt: Date.now() }));
+      }
+      return Object.freeze({ key: planKey(catalog.key, plan), data });
     },
   }));
 
   grok.registerTap(createFunctionTap<{ result: typeof READ_RESULT }, {}, {
     payload: typeof READ_PAYLOAD; plan: typeof READ_PLAN; catalog: typeof CATALOG;
+    saved: typeof SAVED_READS; status: typeof READ_STATUS;
   }>({
-    provides: [READ_RESULT], destinationParamGrips: [READ_PAYLOAD, READ_PLAN, CATALOG],
+    provides: [READ_RESULT], destinationParamGrips: [READ_PAYLOAD, READ_PLAN, CATALOG, SAVED_READS, READ_STATUS],
     compute({ getDestParam: get }) {
       const catalog = get<'catalog'>(CATALOG);
       const plan = get<'plan'>(READ_PLAN);
       const payload = get<'payload'>(READ_PAYLOAD);
-      const current = catalog && plan && payload?.key === planKey(catalog, plan) ? payload.data : undefined;
-      return new Map([[READ_RESULT, current]]);
+      if (!catalog || !plan) return new Map([[READ_RESULT, undefined]]);
+      const key = planKey(catalog.key, plan);
+      const state = get<'status'>(READ_STATUS);
+      if (state?.requestKey && (state.state.type === 'error' || state.state.type === 'stale-with-error')
+          && state.requestKey.startsWith(key + '\n')) {
+        const error = state.state.error;
+        if (error instanceof GyldCommandError && ['unauthorized', 'forbidden', 'selection_changed'].includes(error.code)) {
+          return new Map([[READ_RESULT, undefined]]);
+        }
+      }
+      if (payload?.key === key) return new Map([[READ_RESULT, payload.data]]);
+      const cacheKey = catalog.snapshotScope === undefined ? undefined : planKey(catalog.snapshotScope, plan);
+      const entry = get<'saved'>(SAVED_READS)?.find(row => row.key === cacheKey && currentSnapshot(row));
+      return new Map([[READ_RESULT, entry && freeze(entry.data)]]);
     },
   }));
 
@@ -123,10 +147,11 @@ export function catalogReadTaps() {
     mapEvent: (_p, event) => new Map<typeof CONCEPTS_RESULT | typeof CONCEPTS_PROBLEM, readonly Record<string, unknown>[] | string | undefined>([[CONCEPTS_RESULT, event.rows], [CONCEPTS_PROBLEM, 'error' in event ? event.error : undefined]]),
     cleanupDelayMs: 150, cacheLatest: true, retry: { initialDelayMs: 250, maxDelayMs: 4000 },
   }));
+  return () => snapshots?.flush();
 }
 
-function planKey(catalog: Catalog, plan: ReadPlan) {
-  return JSON.stringify([catalog.key, Object.entries(plan).map(([name, spec]) => [name, spec.request.op,
+function planKey(scope: string, plan: ReadPlan) {
+  return JSON.stringify([scope, Object.entries(plan).map(([name, spec]) => [name, spec.request.op,
     Object.entries(spec.request.args).sort(([a], [b]) => a.localeCompare(b)), spec.pages, spec.rows, spec.when])]);
 }
 

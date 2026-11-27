@@ -55,8 +55,8 @@ export async function boot(root: HTMLElement) {
     locked: true,
     tools: [{ toolId: TOOL.handles }, { toolId: TOOL.tasks }, { toolId: TOOL.release }],
   });
-  connectionTaps(sessionId);
-  catalogReadTaps();
+  connectionTaps(sessionId, pageId);
+  await catalogReadTaps(pageId);
   catalogWriteTaps(storage);
   folderNavigationTaps();
   viewerToolbarTaps();

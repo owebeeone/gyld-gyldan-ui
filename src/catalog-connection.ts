@@ -15,6 +15,7 @@ interface Mount {
 }
 export interface Catalog {
   key: string;
+  snapshotScope?: string;
   mount: Readonly<Mount>;
   handle: string | null;
   invoke<T>(request: GyldRequest, signal?: AbortSignal): Promise<T>;
@@ -37,7 +38,7 @@ export const REFRESH_CONNECTION = defineGrip<() => void>('Gyld.Connection.Refres
 export const SELECT_HANDLE = defineGrip<(id: string | null) => Promise<void>>('Gyld.Connection.SelectHandle');
 export const COPY_SESSION_LINK = defineGrip<() => void>('Gyld.Connection.CopySessionLink');
 
-export function connectionTaps(session: string) {
+export function connectionTaps(session: string, pageId: string) {
   const catalog = createAtomValueTap(CATALOG);
   const handleScope = createAtomValueTap(CATALOG_HANDLE_SCOPE);
   const view = createAtomValueTap(CONNECTION_STATUS, { initial: { status: 'checking' } });
@@ -51,6 +52,7 @@ export function connectionTaps(session: string) {
   let desktopId = 1;
   let moving = false;
   let authorityGeneration = 0;
+  let snapshotAuthority: string | undefined;
   let probe = new AbortController();
   let guard = new AbortController();
 
@@ -83,6 +85,8 @@ export function connectionTaps(session: string) {
     handleScope.set(JSON.stringify([destination.mountId, handle]));
     catalog.set(Object.freeze({
       key: JSON.stringify([authorityGeneration, destination.mountId, activeDesktop, next.revision, handle]),
+      snapshotScope: snapshotAuthority === undefined ? undefined
+        : JSON.stringify([snapshotAuthority, destination.mountId, activeDesktop, handle]),
       mount: destination,
       handle,
       async invoke<T>(request: GyldRequest, signal?: AbortSignal) {
@@ -99,8 +103,9 @@ export function connectionTaps(session: string) {
           combined.throwIfAborted();
           return result;
         } catch (error) {
-          if (error instanceof GyldCommandError && error.code === 'selection_changed' && !authority.aborted) {
-            void syncSelection().catch(() => {});
+          if (error instanceof GyldCommandError && !authority.aborted) {
+            if (error.code === 'selection_changed') void syncSelection().catch(() => {});
+            if (error.code === 'unauthorized') void refresh();
           }
           throw error;
         }
@@ -141,6 +146,7 @@ export function connectionTaps(session: string) {
     port?.close();
     port = undefined;
     mount = undefined;
+    snapshotAuthority = undefined;
     view.set({ status: 'checking' });
     try {
       const response = await fetch('/api/gyld/config', {
@@ -161,6 +167,10 @@ export function connectionTaps(session: string) {
       if (typeof cfg.mountId !== 'string' || typeof cfg.label !== 'string' || !Array.isArray(cfg.roles)) {
         throw new Error('The Gyldan gateway returned an invalid mount.');
       }
+      const identity = cfg.requiresToken === false ? 'local' : token === null ? undefined
+        : await snapshotCredential(pageId, token).catch(() => undefined);
+      if (signal.aborted) return;
+      snapshotAuthority = identity;
       mount = Object.freeze(cfg);
       await syncSelection(signal);
       if (!signal.aborted) view.set({ status: 'ready', requiresToken: mount?.requiresToken !== false, mount });
@@ -229,4 +239,10 @@ export function connectionTaps(session: string) {
     port?.close();
   });
   void refresh();
+}
+
+async function snapshotCredential(pageId: string, token: string) {
+  const input = new TextEncoder().encode(JSON.stringify([pageId, token]));
+  const digest = await crypto.subtle.digest('SHA-256', input);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }

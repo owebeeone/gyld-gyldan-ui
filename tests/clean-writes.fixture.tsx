@@ -33,6 +33,9 @@ const activeTasks = new Map([[id.a, make(id.a, 'Alpha', 'pending')], [id.b, make
 let taskHistory: Array<Record<string, unknown>> = [];
 const writes = JSON.parse(sessionStorage.getItem('fixture-writes') ?? '{}') as Record<string, { request: unknown; receipt: unknown }>;
 const log: Array<{ handle: string | null; op: string; args: unknown; request_id?: string }> = [];
+let listRead = sessionStorage.getItem('fixture-list-mode') ?? 'normal';
+let heldFolderPage: Promise<void> | undefined;
+let releaseFolderPage: (() => void) | undefined;
 let failFlush = false;
 let breakReply = false;
 let version = 0;
@@ -42,9 +45,9 @@ const handleSignal = createAtomValueTap(CATALOG_HANDLE_SCOPE, { initial: JSON.st
 class Wake extends Event {}
 function changed() { version++; signals.dispatchEvent(new Wake('commit')); }
 
-function forHandle(handle: string | null): Catalog {
+function forHandle(handle: string | null, credential = 'fixture-primary'): Catalog {
   return {
-    key: String(++generation), mount, handle,
+    key: String(++generation), snapshotScope: JSON.stringify([credential, mount.mountId, 1, handle]), mount, handle,
     async invoke<T>(request, signal) {
       signal?.throwIfAborted();
       log.push({ handle, op: request.op, args: request.args, request_id: request.request_id });
@@ -54,19 +57,36 @@ function forHandle(handle: string | null): Catalog {
         { id: id.a, label: 'Base', mode: 'mounted' },
         { id: id.handle, label: 'Child', mode: 'cow', parent_id: id.a },
       ] } as T;
-      if (request.op === 'task.list') return {
-        tasks: [...activeTasks.values()].filter(row => !request.args.hide_obsolete || row.status !== 'obsolete')
-          .map(row => ({ ...row, title: handle ? 'Child ' + row.title : row.title })), next_after: null,
-      } as T;
+      if (request.op === 'task.list') {
+        if (listRead === 'hold') await new Promise<void>((resolve, reject) => {
+          const stop = () => { signals.removeEventListener('list', resume); reject(signal?.reason); };
+          const resume = () => { signal?.removeEventListener('abort', stop); resolve(); };
+          signals.addEventListener('list', resume, { once: true });
+          signal?.addEventListener('abort', stop, { once: true });
+        });
+        if (listRead === 'fail') throw new Error('Fixture task refresh failed');
+        const prefix = (credential === 'fixture-primary' ? '' : 'Other account ') + (handle ? 'Child ' : '')
+          + (listRead === 'updated' ? 'Updated ' : '');
+        return { tasks: [...activeTasks.values()].filter(row => !request.args.hide_obsolete || row.status !== 'obsolete')
+          .map(row => ({ ...row, title: prefix + row.title })), next_after: null } as T;
+      }
       if (request.op === 'task.get') return activeTasks.get(request.args.record_id as string) as T;
       if (request.op === 'task.history') return { events: taskHistory } as T;
       if (request.op === 'workspace.list' && request.args.view === 'documents') {
         return { items: [{ id: id.document, kind: 'document', title: 'Design details' }] } as T;
       }
       if (request.op === 'workspace.list' && request.args.view === 'folders') {
-        return (request.args.folder_id ? { folder_title: 'Board', items: [
-          { id: id.a, title: 'Alpha filed', kind: 'task' }, { id: id.document, title: 'Design details', kind: 'document', concept: 'Design' },
-        ] } : { items: [{ id: id.folder, title: 'Board', kind: 'folder', parent_ids: [], folder_counts: [{ count: 1, label: 'Tasks' }] }] }) as T;
+        if (!request.args.folder_id) return { items: [{ id: id.folder, title: 'Board', kind: 'folder', parent_ids: [],
+          folder_counts: [{ count: 2, label: 'Tasks' }] }] } as T;
+        const prefix = handle ? 'Child ' : '';
+        const alpha = { id: id.a, title: prefix + 'Alpha filed', kind: 'task' };
+        if (request.args.after) {
+          if (!handle && heldFolderPage) await heldFolderPage;
+          return { items: [alpha, { id: id.b, title: prefix + 'Beta filed', kind: 'task' }], next_after: null } as T;
+        }
+        return { folder_title: 'Board', items: [alpha,
+          { id: id.document, title: 'Design details', kind: 'document', concept: 'Design' },
+        ], next_after: 'board-next' } as T;
       }
       if (request.op === 'document.get') return { id: id.document, title: 'Design details', revision: 'doc.1', editable: true,
         sectioned: true, concept: 'Design', body: 'Design notes' } as T;
@@ -149,7 +169,7 @@ grok.registerTap(createAtomValueTap(SELECT_HANDLE, { initial: async (handle: str
   handleSignal.set(JSON.stringify([mount.mountId, handle]));
   catalog.set(forHandle(handle));
 } }));
-catalogReadTaps();
+const flushSnapshots = await catalogReadTaps(storage.pageId);
 catalogWriteTaps(storage);
 registerCleanDocuments(storage);
 registerCleanFolders(storage);
@@ -196,6 +216,14 @@ Object.assign(window, { test: {
   failStorage(value: boolean) { failFlush = value; },
   unknown() { breakReply = true; },
   durable: durability,
+  flushSnapshots,
+  listMode(mode: string) { listRead = mode; sessionStorage.setItem('fixture-list-mode', mode); signals.dispatchEvent(new Event('list')); },
+  scope(handle: string | null = null, credential?: string) {
+    handleSignal.set(JSON.stringify([mount.mountId, handle]));
+    catalog.set(forHandle(handle, credential));
+  },
+  holdFolderPage() { heldFolderPage = new Promise(resolve => { releaseFolderPage = resolve; }); },
+  releaseFolderPage() { releaseFolderPage?.(); heldFolderPage = undefined; },
 } });
 
 function actGetter(tabId: string) {

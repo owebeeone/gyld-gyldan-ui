@@ -84,7 +84,10 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
         const folderType = pane === 'results' ? loc?.folderType : undefined;
         const page = data?.folders;
         const raw = page?.items as Item[] | undefined;
-        const items = folderType ? raw?.filter(item => folderMemberType(item) === folderType) : raw;
+        const items = folderType && raw
+          ? [...new Map(raw.filter(item => folderMemberType(item) === folderType)
+            .map(item => [item.id, item])).values()]
+          : raw;
         const writable = pane !== 'results' && data?.summary?.read_only === false;
         const title = pane === 'explorer' ? 'Folder Explorer' : pane === 'list' ? 'Folders'
           : [folderType ?? 'Folder Results', page?.folder_title].filter(Boolean).join(' — ');

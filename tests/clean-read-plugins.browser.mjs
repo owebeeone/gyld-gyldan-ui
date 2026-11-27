@@ -117,7 +117,7 @@ try {
   await evaluate('featureProbe.durable()');
   await send('Page.reload');
   await wait('reload retains selected design', `!!document.querySelector('[data-concept-id="design"][aria-pressed="true"]')`);
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Graph zoom level"]').textContent`), zoom);
+  await wait('reload retains saved graph zoom', `document.querySelector('[aria-label="Graph zoom level"]')?.textContent === ${JSON.stringify(zoom)}`);
   await evaluate('featureProbe.open(featureProbe.tool.concepts)');
   await wait('independent second Concepts pane', `!!document.querySelector('[data-concept-list-id="design"]')`);
   assert.equal(await evaluate(`featureProbe.calls.filter(call => call[1] === 'concepts opened').length`), 1);

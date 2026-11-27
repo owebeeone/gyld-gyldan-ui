@@ -72,7 +72,7 @@ const scope = createAtomValueTap(CATALOG_HANDLE_SCOPE, { initial: initialScope }
 grok.registerTap(scope);
 const connection = createAtomValueTap(CONNECTION_STATUS, { initial: { status: 'ready', mount: initialCatalog.mount } });
 grok.registerTap(connection);
-catalogReadTaps();
+await catalogReadTaps(storage.pageId);
 registerCleanActivity(storage);
 registerCleanConcepts(storage);
 registerCleanRelease(storage);
