@@ -6,6 +6,7 @@ import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
 import type { IndexedViewer } from '../indexed-viewer';
 import { TOOL, type ToolId } from '../tool-links';
 import type { ProjectHandle } from '../handle-graph-layout';
+import { ScopeTitle } from '../scope-title';
 import { handlesTaps, HANDLE_VIEW, HANDLE_INTENT, HANDLE_FORM, HANDLE_REPORT, HANDLE_GRAPH, MEASURE_HANDLE_GRAPH, type Intent, type Mode } from './clean-handles-taps';
 import '../handle-explorer.css';
 
@@ -38,7 +39,7 @@ function Handles({ graph }: { graph: boolean }) {
   const isActive = (row: ProjectHandle) => row.id === view.active || (view.active === null && row.mode === 'mounted');
   const label = (row: ProjectHandle) => `${row.label}${isActive(row) ? ' (current)' : ''}`;
   return <section className="gyld-view">
-    <header className="gyld-view-header"><div><h2>{title}</h2><p>{view.project?.title}</p></div>
+    <header className="gyld-view-header"><div><h2>{title}</h2><ScopeTitle project={view.project} handle={view.handle} /></div>
       <button onClick={() => refresh?.refresh(true)}>Refresh handles</button>
     </header>
     {report?.message && <p role="status">{report.message}</p>}

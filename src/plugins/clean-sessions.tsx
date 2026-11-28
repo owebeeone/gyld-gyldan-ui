@@ -1,5 +1,6 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
+import { ScopeTitle } from '../scope-title';
 import { CONNECTION_STATUS } from '../catalog-connection';
 import { READ_REFRESH, READ_RESULT, READ_STATUS } from '../catalog-reads';
 import { writeFolderDrag } from '../folder-drag';
@@ -38,7 +39,7 @@ function Sessions() {
   const canFile = !!mountId && data?.workspace?.read_only === false && !connection?.selecting;
 
   return <article className="gyld-view">
-    <header className="gyld-view-header"><h1>Sessions</h1>{project?.title && <p>{project.title}</p>}</header>
+    <header className="gyld-view-header"><h1>Sessions</h1><ScopeTitle project={project} handle={data?.workspace?.handle as { label?: string } | undefined} /></header>
     <div className="gyld-view-body">
       {currentId && rows && !busy && !error && !rows.some(row => row.id === currentId) && <p className="gyld-empty">
         {hasNext ? 'Load more sessions to find the linked session.' : 'This session is unavailable in the mounted project.'}

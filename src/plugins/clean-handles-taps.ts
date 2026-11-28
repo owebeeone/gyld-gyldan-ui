@@ -20,6 +20,7 @@ export type Intent =
 type Readout = Readonly<{
   rows: ProjectHandle[]; active?: string | null; writable: boolean; mount: string; next: boolean;
   project?: { title?: string; purpose?: string; scope?: string };
+  handle?: { label?: string };
 }>;
 type GraphBounds = Readonly<{ width: number; height: number }>;
 type HandleGraph = Readonly<{
@@ -91,7 +92,8 @@ export function handlesTaps(storage: IndexedViewer, tabId: string, graph: boolea
         const rows = (result?.handles?.handles ?? []) as ProjectHandle[];
         const read: Readout = Object.freeze({
           rows, writable: result?.summary?.read_only === false, active: home.handle, mount,
-          project: result?.summary?.project as Readout['project'], next: Boolean(result?.handles?.cursor),
+          project: result?.summary?.project as Readout['project'],
+          handle: result?.summary?.handle as Readout['handle'], next: Boolean(result?.handles?.cursor),
         });
         const form = get<'drafts'>(DRAFTS)?.[mount];
         const choose = get<'select'>(SELECT_HANDLE);

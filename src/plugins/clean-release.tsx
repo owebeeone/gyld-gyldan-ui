@@ -1,5 +1,6 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { useGrip } from '@owebeeone/grip-react';
+import { ScopeTitle } from '../scope-title';
 import { READ_REFRESH, READ_RESULT, READ_STATUS } from '../catalog-reads';
 import { RecordHandles, type RecordPresence } from '../record-handles';
 import { locationLink, TOOL } from '../tool-links';
@@ -27,7 +28,7 @@ function ReleaseChecklist() {
   const error = status?.type === 'error' || status?.type === 'stale-with-error' ? status.error.message : undefined;
 
   return <article className="gyld-view">
-    <header className="gyld-view-header"><h1>Release checklist</h1>{project?.title && <p>{project.title}</p>}</header>
+    <header className="gyld-view-header"><h1>Release checklist</h1><ScopeTitle project={project} handle={data?.workspace?.handle as { label?: string } | undefined} /></header>
     <div className="gyld-view-body">
       <section className="gyld-section gyld-record-load-error" aria-busy={busy}>
         <div className="gyld-actions"><button type="button" disabled={!refresh || busy} onClick={() => refresh?.refresh(true)}>Refresh</button></div>
