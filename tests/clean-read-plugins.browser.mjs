@@ -188,6 +188,24 @@ try {
     return cards.length === 3 && cards.every(card => card.width > 100 && card.height > 50)
       && cards.every((a, index) => cards.slice(index + 1).every(b => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
   })()`);
+  await evaluate(`featureProbe.resize(${JSON.stringify(explorer)}, 220, 460); featureProbe.scale(1.5, 15)`);
+  await wait('Gryth desktop and text scale settled', `(() => {
+    const graph = ${graph};
+    return graph?.currentCSSZoom === 1.5 && parseFloat(getComputedStyle(graph).fontSize) > 20;
+  })()`);
+  await wait('scaled Handle Explorer fits without horizontal scrolling', `(() => {
+    const graph = ${graph};
+    const canvas = graph.querySelector('.gyld-handle-graph-canvas');
+    return graph.scrollWidth <= graph.clientWidth + 1 && canvas.clientWidth <= graph.clientWidth + 1;
+  })()`);
+  const scaled = await evaluate(graphWidth);
+  assert.ok(scaled < 12, 'the graph can fit below its former twelve-em minimum');
+  await evaluate('featureProbe.scale(0.7, 7)');
+  await wait('Handle Explorer measures again at reduced scale', `(() => {
+    const graph = ${graph};
+    return Math.abs(graph.currentCSSZoom - 0.7) < 0.01 && ${graphWidth} > ${scaled} + 5 &&
+      graph.scrollWidth <= graph.clientWidth + 1 && graph.querySelectorAll('path[data-parent-id]').length === 2;
+  })()`);
   assert.deepEqual(errors, []);
   console.log('Concepts, Sessions, Activity, and Release checklist passed in the Gryth desktop.');
 } finally {

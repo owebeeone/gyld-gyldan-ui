@@ -56,7 +56,7 @@ export function handlesTaps(storage: IndexedViewer, tabId: string, graph: boolea
         const size = get<'bounds'>(GRAPH_BOUNDS);
         const rows = get<'data'>(READ_RESULT)?.handles?.handles as ProjectHandle[] | undefined;
         if (!size || !rows?.length) return new Map([[HANDLE_GRAPH, undefined]]);
-        const layout = layoutHandles(rows, Math.max(12, size.width), size.height);
+        const layout = layoutHandles(rows, size.width, size.height);
         const { width, height, cardWidth, cardHeight } = layout;
         const nodes = layout.nodes.map(node => Object.freeze({ ...node,
           parent: node.handle.parent_id && layout.positions.get(node.handle.parent_id)?.handle.label,

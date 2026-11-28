@@ -1,4 +1,4 @@
-import { Desktop, DESKTOP_WINDOWS_TAP, moveTab, registerDesktopTaps, resizeWindow, tabContextsOn } from '@grythjs/desktop';
+import { Desktop, DESKTOP_FONT_SCALE_TAP, DESKTOP_WINDOWS_TAP, DESKTOP_ZOOM_TAP, moveTab, registerDesktopTaps, resizeWindow, tabContextsOn } from '@grythjs/desktop';
 import { DESKTOP_OPEN_TOOL, DESKTOP_RETARGET_TAB, DESKTOP_TAB_LINKS, grok, main, PluginRegistryTap } from '@grythjs/plugin-api';
 import { registerSettingsTaps } from '@grythjs/plugin-settings';
 import { createAtomValueTap, GripProvider } from '@owebeeone/grip-react';
@@ -119,6 +119,8 @@ const open = grok.query(DESKTOP_OPEN_TOOL, main);
 const retarget = grok.query(DESKTOP_RETARGET_TAB, main);
 const links = grok.query(DESKTOP_TAB_LINKS, main);
 const windows = grok.query(DESKTOP_WINDOWS_TAP, main);
+const zoom = grok.query(DESKTOP_ZOOM_TAP, main);
+const fontScale = grok.query(DESKTOP_FONT_SCALE_TAP, main);
 const contexts = new Map<string, unknown>();
 Object.assign(window, { featureProbe: {
   calls, tool: TOOL,
@@ -167,6 +169,10 @@ Object.assign(window, { featureProbe: {
       const frame = list.find(window => window.tabs.some(tab => tab.id === tabId));
       return frame ? resizeWindow(list, frame.id, width, height) : list;
     });
+  },
+  scale(desktop: number, font: number) {
+    zoom.get()?.set(desktop);
+    fontScale.get()?.set(font);
   },
   durable: storage.durable,
 } });
