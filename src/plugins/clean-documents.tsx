@@ -1,5 +1,5 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
-import { useGrip } from '@owebeeone/grip-react';
+import { GripInput, GripTextarea, useGrip } from '@owebeeone/grip-react';
 import { TOOL, locationLink } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { documentListTaps, documentRecordTaps, DOCUMENT_LIST, DOCUMENT_LIST_INTENT, DOCUMENT_LIST_ERROR,
@@ -10,6 +10,7 @@ import type { RequirementDraft } from '../live-stream';
 import { priorityLabel, type RequirementPriorityDefinition } from '../requirement-priority';
 import { RecordHandles } from '../record-handles';
 import { writeFolderDrag } from '../folder-drag';
+import { gripTextField } from '../grip-text-field';
 import '../live-records.css';
 import '../requirements-document.css';
 
@@ -53,7 +54,7 @@ function DocumentList() {
       </li>)}</ul> : <p>No documents.</p> : <p role="status">Loading documents…</p>}
       {list.next && <button type="button" onClick={paging}>Load more documents</button>}
       <form className="gyld-record-form" onSubmit={event => { event.preventDefault(); act({ kind: 'open-id' }); }}>
-        <label>Record ID<input value={openId ?? ''} onChange={event => act({ kind: 'uuid', value: event.currentTarget.value })} /></label>
+        <label>Record ID<GripInput {...gripTextField(DOCUMENT_UUID, openId ?? '', value => act({ kind: 'uuid', value }))} /></label>
         <button type="submit">Open document</button>
       </form>
       {error && <p role="alert">{error}</p>}
@@ -79,7 +80,7 @@ function DocumentRecord() {
     {report?.error && (!draft || !state.requirementRows.some(item => item.record.id === report.requirement)) && <p role="alert">{report.error}</p>}
     {(load?.type === 'error' || load?.type === 'stale-with-error') && <p role="alert">{load.error.message} <button type="button" onClick={() => refresh?.retry(true)}>Retry</button></p>}
     {state.wrongHandle ? <p>This document belongs to a different handle. Return to that handle to open it.</p>
-      : draft ? <DocumentEditor />
+      : draft ? <DocumentEditor key={state.newDocument ? state.mount : draft.id} />
       : state.row ? <section className="gyld-section" aria-label="Document details">
         <h3>{state.row.title ?? 'Untitled document'}</h3><RecordHandles record={state.row} />
         <p>{state.row.description}</p><p className="gyld-record-instructions">{state.row.body}</p>
@@ -127,25 +128,25 @@ function DocumentEditor() {
       {state.newDocument && <label>Document type<select value={draft.concept}
         onChange={event => act({ kind: 'type', value: event.currentTarget.value as Concept })}>
         {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>}
-      <label>Title<input name="title" required value={draft.title}
-        onChange={event => act({ kind: 'field', name: 'title', value: event.currentTarget.value })} /></label>
-      <label>Description<textarea name="description" required={requirements} value={draft.description}
-        onChange={event => act({ kind: 'field', name: 'description', value: event.currentTarget.value })} /></label>
-      <label>Body (Markdown)<textarea name="body" value={draft.body}
-        onChange={event => act({ kind: 'field', name: 'body', value: event.currentTarget.value })} /></label>
+      <label>Title<GripInput name="title" required
+        {...gripTextField(DOCUMENT_DRAFT, draft.title, value => act({ kind: 'field', name: 'title', value }))} /></label>
+      <label>Description<GripTextarea name="description" required={requirements}
+        {...gripTextField(DOCUMENT_DRAFT, draft.description, value => act({ kind: 'field', name: 'description', value }))} /></label>
+      <label>Body (Markdown)<GripTextarea name="body"
+        {...gripTextField(DOCUMENT_DRAFT, draft.body, value => act({ kind: 'field', name: 'body', value }))} /></label>
       {draft.sectioned && <section aria-label="Document sections"><h4>Sections</h4>
         {draft.sections.map((section, index) => <fieldset className="gyld-requirement-input" key={section.id ?? index}>
           <legend>Section {section.section_number}</legend>
-          <label>Section number<input value={section.section_number} onChange={event =>
-            act({ kind: 'section', index, field: 'section_number', value: event.currentTarget.value })} /></label>
-          <label>Section title<input value={section.title} onChange={event =>
-            act({ kind: 'section', index, field: 'title', value: event.currentTarget.value })} /></label>
-          <label>Section Markdown<textarea value={section.body} onChange={event =>
-            act({ kind: 'section', index, field: 'body', value: event.currentTarget.value })} /></label>
+          <label>Section number<GripInput {...gripTextField(DOCUMENT_DRAFT, section.section_number,
+            value => act({ kind: 'section', index, field: 'section_number', value }))} /></label>
+          <label>Section title<GripInput {...gripTextField(DOCUMENT_DRAFT, section.title,
+            value => act({ kind: 'section', index, field: 'title', value }))} /></label>
+          <label>Section Markdown<GripTextarea {...gripTextField(DOCUMENT_DRAFT, section.body,
+            value => act({ kind: 'section', index, field: 'body', value }))} /></label>
           {section.diagrams.map((diagram, i) => <fieldset key={diagram.id ?? i}><legend>Diagram</legend>
             <label>Diagram format<select value={diagram.format} onChange={() => {}}><option value="graphviz-dot">Graphviz DOT</option></select></label>
-            <label>DOT source<textarea value={diagram.source} onChange={event =>
-              act({ kind: 'diagram', index, diagram: i, source: event.currentTarget.value })} /></label>
+            <label>DOT source<GripTextarea {...gripTextField(DOCUMENT_DRAFT, diagram.source,
+              source => act({ kind: 'diagram', index, diagram: i, source }))} /></label>
             <Diagram source={diagram.source} preview={images?.[diagram.source]} />
             <button type="button" onClick={() => act({ kind: 'remove-diagram', index, diagram: i })}>Remove diagram</button>
           </fieldset>)}
@@ -197,13 +198,14 @@ function RequirementFields({ requirement, change, definition, invalidPriority }:
 }) {
   const priority = requirement.priority ?? '';
   const choices = definition?.choices;
-  return <><label>Statement<textarea name="statement" required value={requirement.statement}
-    onChange={event => change('statement', event.currentTarget.value)} /></label>
-    <label>Acceptance criteria<textarea name="acceptance_criteria" required value={requirement.acceptance_criteria}
-      onChange={event => change('acceptance_criteria', event.currentTarget.value)} /></label>
+  return <><label>Statement<GripTextarea name="statement" required
+    {...gripTextField(DOCUMENT_VIEW, requirement.statement, value => change('statement', value))} /></label>
+    <label>Acceptance criteria<GripTextarea name="acceptance_criteria" required
+      {...gripTextField(DOCUMENT_VIEW, requirement.acceptance_criteria, value => change('acceptance_criteria', value))} /></label>
     <label>Priority{choices ? <select name="priority" required={definition.required} value={priority} onChange={event => change('priority', event.currentTarget.value)}>
       <option value="" disabled={definition.required}>{definition.required ? 'Choose priority' : 'Unspecified'}</option>
       {invalidPriority && priority && !choices.includes(priority) && <option value={priority} disabled>Invalid stored priority: {priority}</option>}
       {choices.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select>
-      : <input name="priority" required={definition?.required} value={priority} onChange={event => change('priority', event.currentTarget.value)} />}</label></>;
+      : <GripInput name="priority" required={definition?.required}
+        {...gripTextField(DOCUMENT_VIEW, priority, value => change('priority', value))} />}</label></>;
 }

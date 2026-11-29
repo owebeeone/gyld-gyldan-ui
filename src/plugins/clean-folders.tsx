@@ -1,5 +1,5 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
-import { useGrip } from '@owebeeone/grip-react';
+import { GripInput, useGrip } from '@owebeeone/grip-react';
 import { useId, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { folderTabTaps, FOLDER_INTENT, FOLDER_VIEW, FOLDER_REPORT, FOLDER_DROP, type FolderIntent, type FolderPane, type Item } from '../folders-taps';
 import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
@@ -7,6 +7,7 @@ import { locationLink, TOOL } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { RecordHandles } from '../record-handles';
 import { hasFolderDrag, writeFolderDrag } from '../folder-drag';
+import { gripTextField } from '../grip-text-field';
 import '../handle-explorer.css';
 import '../graph-menu.css';
 import './folders.css';
@@ -96,11 +97,13 @@ function Folders({ pane }: { pane: FolderPane }) {
       {form && <form className="gyld-section gyld-record-form" onSubmit={event => { event.preventDefault(); intent({ kind: 'submit' }); }}>
         <h3>{form.mode === 'move' ? 'File a record' : form.mode === 'remove' ? `Remove ${form.title ?? 'folder'}?` : 'Create folder'}</h3>
         <fieldset disabled={locked}>
-          {form.mode === 'create' && <label>Folder name<input value={form.name} required
-            onChange={event => intent({ kind: 'input', name: 'name', value: event.currentTarget.value })} /></label>}
+          {form.mode === 'create' && <label>Folder name<GripInput required
+            {...gripTextField(FOLDER_VIEW, form.name, value => intent({ kind: 'input', name: 'name', value }))} /></label>}
           {form.mode === 'move' && <>
-            <label>Record ID<input value={form.entry} required onChange={event => intent({ kind: 'input', name: 'entry', value: event.currentTarget.value })} /></label>
-            <label>Destination folder<input value={form.into} required onChange={event => intent({ kind: 'input', name: 'into', value: event.currentTarget.value })} /></label>
+            <label>Record ID<GripInput required
+              {...gripTextField(FOLDER_VIEW, form.entry, value => intent({ kind: 'input', name: 'entry', value }))} /></label>
+            <label>Destination folder<GripInput required
+              {...gripTextField(FOLDER_VIEW, form.into, value => intent({ kind: 'input', name: 'into', value }))} /></label>
           </>}
           <div className="gyld-actions"><button type="submit">{form.mode === 'remove' ? 'Remove folder' : form.mode === 'move' ? 'File record' : 'Create folder'}</button>
             <button type="button" onClick={() => intent({ kind: 'cancel' })}>Cancel</button></div>

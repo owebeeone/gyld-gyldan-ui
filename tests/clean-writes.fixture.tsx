@@ -220,6 +220,10 @@ Object.assign(window, { test: {
   direct: async (tabId: string, intent: Parameters<NonNullable<ReturnType<typeof actGetter>>>[0]) => {
     actGetter(tabId)?.(intent);
   },
+  publishHistoryNote() {
+    taskHistory = [{ id: 'external-note', note: 'Note from another session', author: 'Reviewer', recorded_at: '2026-11-15' }, ...taskHistory];
+    changed();
+  },
   failStorage(value: boolean) { failFlush = value; },
   unknown() { breakReply = true; },
   durable: durability,

@@ -1,5 +1,5 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
-import { useGrip } from '@owebeeone/grip-react';
+import { GripInput, useGrip } from '@owebeeone/grip-react';
 import { useId } from 'react';
 import { CONNECTION_STATUS } from '../catalog-connection';
 import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
@@ -7,6 +7,7 @@ import type { IndexedViewer } from '../indexed-viewer';
 import { TOOL, type ToolId } from '../tool-links';
 import type { ProjectHandle } from '../handle-graph-layout';
 import { ScopeTitle } from '../scope-title';
+import { gripTextField } from '../grip-text-field';
 import { handlesTaps, HANDLE_VIEW, HANDLE_INTENT, HANDLE_FORM, HANDLE_REPORT, HANDLE_GRAPH, MEASURE_HANDLE_GRAPH, type Intent, type Mode } from './clean-handles-taps';
 import '../handle-explorer.css';
 
@@ -63,7 +64,7 @@ function Handles({ graph }: { graph: boolean }) {
     {view.next && <button onClick={() => act({ kind: 'more' })}>Load more handles</button>}
     {form && <form className="gyld-section gyld-record-form" onSubmit={event => { event.preventDefault(); act({ kind: 'submit' }); }}>
       <h3>Create child handle</h3><fieldset disabled={disabled}>
-        <label>Handle name<input required value={form.label} onChange={event => act({ kind: 'name', label: event.currentTarget.value })} /></label>
+        <label>Handle name<GripInput required {...gripTextField(HANDLE_FORM, form.label, label => act({ kind: 'name', label }))} /></label>
         <label>Handle type<select value={form.mode} onChange={event => act({ kind: 'mode', mode: event.currentTarget.value as Mode })}>
           <option value="overlay">Overlay</option><option value="cow">Copy-on-write (COW)</option>
         </select></label>

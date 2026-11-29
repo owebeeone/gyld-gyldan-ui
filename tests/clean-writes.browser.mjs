@@ -74,6 +74,31 @@ try {
       const record = await wait('separate task record tab', 'test.tabs(test.tool.taskRecord)[0]');
       assert.notEqual(record, first);
       await click('Edit task', recordPane);
+      const titleInput = `document.querySelector('${recordPane} [aria-label="Edit task"] input[required]')`;
+      await wait('task title ready for typing', `${titleInput}?.value === 'Alpha'`);
+      await run(`(() => {
+        const title = ${titleInput};
+        title.focus();
+        title.setSelectionRange(2, 2);
+      })()`);
+      await page.send('Input.insertText', { text: 'X' });
+      const titleState = `(() => {
+        const title = ${titleInput};
+        return [title === document.activeElement, title.value, title.selectionStart, title.selectionEnd];
+      })()`;
+      await run('test.publishHistoryNote()');
+      await wait('another session’s history note is shown during editing', has('Note from another session'));
+      assert.deepEqual(await run(titleState), [true, 'AlXpha', 3, 3]);
+
+      const completionButton = `Array.from(document.querySelectorAll('${recordPane} button'))
+        .find(button => button.textContent === 'Mark complete')`;
+      assert.equal(await run(`${completionButton}.disabled`), true);
+      await run(`test.direct(${JSON.stringify(record)}, { kind: 'input', field: 'title', value: 'Alpha' })`);
+      await wait('the updated Grip clears the dirty task state', `${completionButton}.disabled === false`);
+      assert.deepEqual(await run(titleState), [true, 'AlXpha', 3, 3]);
+      await run(`${titleInput}.blur()`);
+      await wait('title shows the current Grip on blur', `${titleInput}.value === 'Alpha'`);
+
       await field('Title', 'Unsent Alpha edit', recordPane);
       await run(`test.direct(${JSON.stringify(record)}, { kind: 'status', value: 'obsolete' })`);
       await wait('direct status intent blocked for dirty details', has('Save task details first'));
@@ -218,7 +243,7 @@ try {
       await waitFor('live result replaces the restored snapshot', async () => (await titlesInTaskPane()).includes('Updated Alpha'));
       assert.ok(!(await titlesInTaskPane()).includes('Alpha'));
       assert.deepEqual(errors, []);
-      console.log('Fresh Gryth write plugin tests passed, including the Folder Explorer graph, Glial read recovery, cross-page deduplication, retargeting, and uncertain-save recovery.');
+      console.log('Gryth write plugin tests passed, including task title caret preservation during live updates, retargeting, and save recovery.');
     } catch (error) {
       const body = await run('document.body.innerText.slice(-4500)').catch(() => '');
       throw new Error(error.message + '\n' + body + '\n' + errors.join('\n'), { cause: error });

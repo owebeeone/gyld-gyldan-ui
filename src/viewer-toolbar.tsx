@@ -1,6 +1,6 @@
 import { DESKTOP_OPEN_TOOL } from '@grythjs/plugin-api';
 import { DESKTOP_CURRENT } from '@grythjs/desktop';
-import { useGrip } from '@owebeeone/grip-react';
+import { GripInput, useGrip } from '@owebeeone/grip-react';
 import type { ComponentType } from 'react';
 import { CONNECTION_STATUS, CONNECT, DISCONNECT, REFRESH_CONNECTION, COPY_SESSION_LINK } from './catalog-connection';
 import { READ_RESULT, READ_STATUS, READ_REFRESH } from './catalog-reads';
@@ -8,6 +8,7 @@ import { OPEN_RECOVERED, PENDING, RECOVER, RECOVERY_MESSAGE } from './catalog-wr
 import { ACCESS, ACCESS_MODIFIER, SHOW_HANDLES } from './viewer-toolbar-taps';
 import { TOOL } from './tool-links';
 import { OPEN_RECORD_LINK } from './record-navigation-taps';
+import { gripTextField } from './grip-text-field';
 
 export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
   const service = useGrip(CONNECTION_STATUS);
@@ -18,7 +19,6 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
   const openRecord = useGrip(OPEN_RECORD_LINK);
   const desk = useGrip(DESKTOP_CURRENT) ?? 1;
   const handles = useGrip(SHOW_HANDLES);
-  const token = useGrip(ACCESS) ?? '';
   const tokenInput = useGrip(ACCESS_MODIFIER);
   const connect = useGrip(CONNECT);
   const disconnect = useGrip(DISCONNECT);
@@ -50,11 +50,10 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
         <strong>Connect to Gyldan</strong>
         <form onSubmit={event => {
           event.preventDefault();
-          connect?.(token);
+          connect?.(tokenInput?.get() ?? '');
           tokenInput?.set('');
         }}>
-          <label>Access token<input type="password" autoComplete="off" required value={token}
-            onChange={event => tokenInput?.set(event.currentTarget.value)} /></label>
+          <label>Access token<GripInput grip={ACCESS} tapGrip={ACCESS_MODIFIER} type="password" autoComplete="off" required /></label>
           <button type="submit">Connect</button>
         </form>
       </> : service?.status === 'checking' ? <span role="status">Connecting to Gyldan…</span> : <>
@@ -63,7 +62,8 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
       </>}
       {service?.error && <span role="alert">{service.error}</span>}
       {service?.notice && <span role="status">{service.notice}</span>}
-      {service?.sessionLink && <input aria-label="Session link" value={service.sessionLink} readOnly onFocus={event => event.currentTarget.select()} />}
+      {service?.sessionLink && <GripInput {...gripTextField(CONNECTION_STATUS, service.sessionLink)}
+        aria-label="Session link" readOnly onFocus={event => event.currentTarget.select()} />}
     </section>
     {service?.status === 'ready' && <PendingSaves />}
   </>;

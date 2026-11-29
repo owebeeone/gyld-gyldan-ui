@@ -1,5 +1,5 @@
 import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
-import { useGrip } from '@owebeeone/grip-react';
+import { GripInput, GripTextarea, useGrip } from '@owebeeone/grip-react';
 import { TOOL, locationLink } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { tasksTabTaps, TASK, TASK_INTENT, TASK_REPORT, TASK_MORE, statuses, type Intent, type Task, type History } from './clean-tasks-taps';
@@ -7,6 +7,7 @@ import { READ_RESULT, READ_STATUS, READ_REFRESH } from '../catalog-reads';
 import { CONNECTION_STATUS, SELECT_HANDLE } from '../catalog-connection';
 import { RecordHandles } from '../record-handles';
 import { writeFolderDrag } from '../folder-drag';
+import { gripTextField } from '../grip-text-field';
 import '../live-records.css';
 
 
@@ -53,7 +54,7 @@ function Tasks({ offlineTitle }: { offlineTitle: string }) {
     {!view.scopeMatches ? <section className="gyld-section"><p>This task is on another handle.</p>
       {view.originalMount === view.mountId && view.originalHandle !== undefined && <button disabled={disabled}
         onClick={() => { void select?.(view.originalHandle ?? null).catch(() => {}); }}>Switch to task handle</button>}
-      </section> : view.draft ? <TaskEditor />
+      </section> : view.draft ? <TaskEditor key={view.creating ? view.mountId : view.draft.id} />
       : view.selected ? task ? <section className="gyld-section" aria-label="Task details">
         <h3>{task.title ?? 'Untitled task'}</h3><RecordHandles record={task} />
         <p>{task.status}</p><p className="gyld-record-instructions">{task.instructions}</p>
@@ -91,7 +92,7 @@ function Tasks({ offlineTitle }: { offlineTitle: string }) {
 
 function TaskLookup({ value, act }: { value: string; act: (intent: Intent) => void }) {
   return <form className="gyld-record-form" onSubmit={event => { event.preventDefault(); act({ kind: 'open-id' }); }}>
-    <label>Record ID<input value={value} onChange={event => act({ kind: 'uuid', value: event.currentTarget.value })} /></label>
+    <label>Record ID<GripInput {...gripTextField(TASK, value, value => act({ kind: 'uuid', value }))} /></label>
     <button type="submit">Open task</button>
   </form>;
 }
@@ -118,10 +119,10 @@ function TaskEditor() {
       event.preventDefault();
       act({ kind: draft.transition ? 'save-status' : canEdit ? 'save' : 'done' });
     }}>
-      <fieldset disabled={disabled}><label>Title<input readOnly={!canEdit} value={draft.title} required
-        onChange={event => change('title', event.currentTarget.value)} /></label>
-        <label>Instructions<textarea readOnly={!canEdit} value={draft.instructions} required
-          onChange={event => change('instructions', event.currentTarget.value)} /></label>
+      <fieldset disabled={disabled}><label>Title<GripInput readOnly={!canEdit} required
+        {...gripTextField(TASK, draft.title, value => change('title', value))} /></label>
+        <label>Instructions<GripTextarea readOnly={!canEdit} required
+          {...gripTextField(TASK, draft.instructions, value => change('instructions', value))} /></label>
         {creating && <><label>Role<select value={draft.role} onChange={event => change('role', event.currentTarget.value)}>
           {roles.map(role => <option value={role.id} key={role.id}>{role.label}</option>)}</select></label>
           <label className="gyld-record-check"><input type="checkbox" checked={draft.review}
@@ -131,8 +132,8 @@ function TaskEditor() {
           {task?.review_required && !task.status_actions?.includes('completed') && <p>Completion requires review.</p>}
           {task?.status_actions?.map(status => <button type="button" disabled={detailsDirty}
             key={status} onClick={() => act({ kind: 'status', value: status })}>{statuses[status]}</button>)}
-          {draft.transition && <><label>Reason (optional)<textarea value={draft.reason}
-            onChange={event => change('reason', event.currentTarget.value)} /></label>
+          {draft.transition && <><label>Reason (optional)<GripTextarea
+            {...gripTextField(TASK, draft.reason, value => change('reason', value))} /></label>
             <button type="button" onClick={() => act({ kind: 'status' })}>Cancel status change</button></>}
         </section>}
         <div className="gyld-actions">
@@ -151,8 +152,8 @@ function TaskEditor() {
       {Boolean(data?.history?.next_after) && <button onClick={more}>Load more history</button>}
       {task?.can_add_note && <form className="gyld-record-form" onSubmit={event => {
         event.preventDefault(); act({ kind: 'add-note' });
-      }}><label>History note<textarea value={draft.note} disabled={disabled}
-        onChange={event => change('note', event.currentTarget.value)} /></label>
+      }}><label>History note<GripTextarea disabled={disabled}
+        {...gripTextField(TASK, draft.note, value => change('note', value))} /></label>
         <button disabled={disabled || !draft.note.trim()} type="submit">Add note</button>
       </form>}
     </section>}
