@@ -12,8 +12,7 @@ membership rule produces a dropdown; other rules retain a text control checked
 by the validator. The current ontology offers `must-have`, `should-have` and
 `could-have`, displayed with readable labels. Unspecified clears an optional
 property. The client validates against that same effective definition inside
-the transaction, and native validation independently enforces it. The gateway
-checks the request shape rather than duplicating a concept's choices.
+the transaction, and native validation independently enforces it.
 Invalid stored values remain visible and
 flagged until explicitly corrected; they are not silently normalized. Save
 errors appear beside the affected requirement, including invalid priorities.

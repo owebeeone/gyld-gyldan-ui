@@ -2,31 +2,23 @@ import { DESKTOP_OPEN_TOOL } from '@grythjs/plugin-api';
 import { DESKTOP_CURRENT } from '@grythjs/desktop';
 import { GripInput, useGrip } from '@owebeeone/grip-react';
 import type { ComponentType } from 'react';
-import { CONNECTION_STATUS, CONNECT, DISCONNECT, REFRESH_CONNECTION, COPY_SESSION_LINK } from './catalog-connection';
-import { READ_RESULT, READ_STATUS, READ_REFRESH } from './catalog-reads';
+import { CONNECTION_STATUS, REFRESH_CONNECTION, COPY_SESSION_LINK } from './catalog-connection';
 import { OPEN_RECOVERED, PENDING, RECOVER, RECOVERY_MESSAGE } from './catalog-writes';
-import { ACCESS, ACCESS_MODIFIER, SHOW_HANDLES } from './viewer-toolbar-taps';
+import { SHOW_HANDLES, VIEWER_PROJECT } from './viewer-toolbar-taps';
 import { TOOL } from './tool-links';
 import { OPEN_RECORD_LINK } from './record-navigation-taps';
 import { gripTextField } from './grip-text-field';
 
 export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
   const service = useGrip(CONNECTION_STATUS);
-  const data = useGrip(READ_RESULT);
-  const state = useGrip(READ_STATUS)?.state;
-  const refresh = useGrip(READ_REFRESH);
+  const project = useGrip(VIEWER_PROJECT);
   const open = useGrip(DESKTOP_OPEN_TOOL);
   const openRecord = useGrip(OPEN_RECORD_LINK);
   const desk = useGrip(DESKTOP_CURRENT) ?? 1;
   const handles = useGrip(SHOW_HANDLES);
-  const tokenInput = useGrip(ACCESS_MODIFIER);
-  const connect = useGrip(CONNECT);
-  const disconnect = useGrip(DISCONNECT);
   const retry = useGrip(REFRESH_CONNECTION);
   const sessionLink = useGrip(COPY_SESSION_LINK);
-  const metadata = data?.summary;
-  const project = metadata?.project as { title?: string } | undefined;
-  const handle = metadata?.handle as { label?: string } | undefined;
+  const handle = project?.handle;
   const mount = service?.mount;
   const params = mount ? { mountId: mount.mountId } : undefined;
   return <>
@@ -36,28 +28,17 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
         <button data-gyld-active-handle onClick={handles} disabled={service.selecting}>
           Desktop {desk} · {service.selecting ? 'Switching handle…' : handle ? `Handle ${handle.label}` : 'Choose handle'}
         </button>
-        {state?.type === 'error' && <button onClick={() => refresh?.retry(true)}>Retry project details</button>}
+        {project?.retry && <button onClick={project.retry}>Retry project details</button>}
         <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.tasks, params })}>Open live Tasks</button>
         <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.documents, params })}>Open live Documents</button>
         <button onClick={sessionLink}>Copy session link</button>
-        {metadata?.read_only === false && <>
+        {project?.writable && <>
           <button disabled={service.selecting} onClick={() => openRecord?.({ toolId: TOOL.taskRecord })}>New live task</button>
           <button disabled={service.selecting} onClick={() => openRecord?.({ toolId: TOOL.documentRecord })}>New live document</button>
         </>}
-        {service.requiresToken && <button onClick={disconnect}>Disconnect</button>}
         {Inspection && <Inspection />}
-      </> : service?.status === 'locked' ? <>
-        <strong>Connect to Gyldan</strong>
-        <form onSubmit={event => {
-          event.preventDefault();
-          connect?.(tokenInput?.get() ?? '');
-          tokenInput?.set('');
-        }}>
-          <label>Access token<GripInput grip={ACCESS} tapGrip={ACCESS_MODIFIER} type="password" autoComplete="off" required /></label>
-          <button type="submit">Connect</button>
-        </form>
       </> : service?.status === 'checking' ? <span role="status">Connecting to Gyldan…</span> : <>
-        <span role="status">{service?.status === 'unconfigured' ? 'No Gyldan project is configured.' : 'Gyldan gateway unavailable.'}</span>
+        <span role="status">Glade connection unavailable.</span>
         <button onClick={retry}>Retry connection</button>
       </>}
       {service?.error && <span role="alert">{service.error}</span>}

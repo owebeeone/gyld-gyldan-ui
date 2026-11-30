@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
-import { withChrome, waitFor } from '../scripts/test-live-viewer.mjs';
+import { withChrome, waitFor } from '../scripts/chrome-test.mjs';
 
 const chrome = process.argv[2];
 assert.ok(chrome, 'Pass the path to Chrome or Chromium.');

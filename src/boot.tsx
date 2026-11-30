@@ -5,7 +5,7 @@ import { GripProvider, useGrip } from '@owebeeone/grip-react';
 import { createRoot } from 'react-dom/client';
 import type { ComponentType } from 'react';
 import { browserSession } from './browser-session';
-import { connectionTaps, CONNECTION_STATUS } from './catalog-connection';
+import { connectionTaps, CONNECTION_STATUS, type OpenDirectCatalog } from './catalog-connection';
 import { catalogReadTaps } from './catalog-reads';
 import { catalogWriteTaps } from './catalog-writes';
 import { folderNavigationTaps } from './folder-navigation-taps';
@@ -32,7 +32,7 @@ function Workspace({ Inspection }: { Inspection?: ComponentType }) {
   </div>;
 }
 
-export async function boot(root: HTMLElement) {
+export async function boot(root: HTMLElement, openDirect: OpenDirectCatalog) {
   const { sessionId, pageId } = await browserSession();
   const storage = await openIndexedViewer(pageId);
   grok.registerTap(PluginRegistryTap);
@@ -56,7 +56,7 @@ export async function boot(root: HTMLElement) {
     locked: true,
     tools: [{ toolId: TOOL.handles }, { toolId: TOOL.tasks }, { toolId: TOOL.release }],
   });
-  connectionTaps(sessionId, pageId);
+  connectionTaps(sessionId, openDirect);
   await catalogReadTaps(pageId);
   catalogWriteTaps(storage);
   recordNavigationTaps();

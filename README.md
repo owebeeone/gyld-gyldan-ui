@@ -12,45 +12,37 @@ set of Gryth, GRIP, Glial, React, and Vite dependencies.
 
 ```sh
 npm run setup -- /path/to/chopstitch-wz/chopstitch-ui
-npm run check
-npm test
-npm run build
-npm run dev -- --port 5174
 ```
 
 For an existing ChopStitch dependency link, `npm run postsetup` installs the
 viewer’s pinned Graphviz package.
 
-Open the loopback address printed by Vite. The viewer shows a connection
-state until the gateway mounts a Gyld project.
-Open **Settings** from the Gryth launcher for theme, desktop scale, and
-font scale.
-
 ## Connect a live project
 
 Start the Glade node and supplier using the
-[Gyld client setup](../gyld-gyldan-db/glade-api/README.md). The supplier selects
-the project and handle and enforces assignment permissions. Set the viewer
-environment and start the development server.
+[Gyld client setup](../gyld-gyldan-db/glade-api/README.md). Configure a
+viewer key on the supplier. Set `GYLD_DIRECT_GLADE_WORKSPACE` to the
+`glade-wz` checkout with browser channel support and `GYLD_DIRECT_NODE`
+to the node's loopback WebSocket address.
 
-```sh
-export GYLD_UI_GLADE_NODE=ws://127.0.0.1:PORT
-export GYLD_UI_GLADE_KEY_FILE=/private/path/gyldan-channel.key
-export GYLD_UI_TOKEN="$(openssl rand -hex 32)"
+```powershell
+$env:GYLD_DIRECT_GLADE_WORKSPACE = 'E:/path/to/glade-wz'
+$env:GYLD_DIRECT_NODE = 'ws://127.0.0.1:5179/'
 npm run dev -- --port 5174
 ```
 
-Enter the browser access token, then choose **Connect**. For trusted local or
-SSH-forwarded development, use `GYLD_UI_LOCAL_ACCESS=1` with
-`GYLD_UI_TOKEN` unset. Keep the Glade key file outside the files served by
-the viewer.
+Open the address printed by Vite and select the viewer key file. Keep the
+key outside the served files. The packaged viewer authorizes a browser
+automatically at its loopback address. The browser uses Glade for all
+catalog operations and HTTP for the site assets.
 
-The gateway finds the debug supplier binary in the sibling
-`gyld-gyldan-db/glade-api/target/debug` directory. Override it with
-`GYLD_UI_GLADE_BIN` when using another build. Optional settings are
-`GYLD_UI_GLADE_SHARE` for the share name and `GYLD_UI_ROLES` for dropdown
-values such as
-`[{"id":"ROLE_UUID","label":"Builder"}]`.
+Run `npm run build -- --outDir /path/to/web` to build static assets.
+The packaged launcher supplies the Glade address when it serves the page.
+A standalone static host can set `GYLD_DIRECT_NODE` at build time or let
+the user enter the loopback address on the connection form.
+
+Open **Settings** from the Gryth launcher for theme, desktop scale, and
+font scale.
 
 **Open live Tasks** and **Open live Documents** list project records from the
 current desktop's active handle. Choose a record by title or UUID to open its
@@ -105,23 +97,17 @@ active handle. Select **Overlay** to follow parent changes or **Copy-on-write
 project’s list with its saved type.
 Folders displays project-related folders and their visible members. Sessions,
 Concepts, Activity, and Release checklist read the same scoped handle through
-the viewer gateway. Activity shows published work item outputs. Release
+the Glade connection. Activity shows published work item outputs. Release
 checks reflect the project's requirements and recorded verifications.
 
 **Concepts** loads the schema visible on the active handle and lists each
 concept's direct parents. Choose **Graph view** to inspect inheritance and
 typed reference relationships. Selecting a concept brings its direct neighbors
 together and shows its parents, subtypes, and reference fields in both directions.
-For live Concepts updates on a Glade mount, set `GYLD_UI_CONCEPTS_GLADE_SHARE`
-to the watch supplier's share and `GYLD_UI_CONCEPTS_GLADE_NODE` to its node.
-The panel renders the graph as soon as the
-snapshot arrives, then applies committed schema updates and provenance on its
-own read stream. [Provision the Glade watch supplier](../gyld-gyldan-db/glade-api/README.md#call-the-api).
-The other panes can load as soon as the catalog connects. Set
-`GYLD_UI_WORKSPACE_GLADE_SHARE` and optionally `GYLD_UI_WORKSPACE_GLADE_NODE`
-when the selected reader supports `workspace.watch`. Its change frames refresh
-the catalog panes on that handle. The workspace and Concepts watch settings
-can name the same read share when it supports both operations.
+The panel renders the graph when its snapshot arrives and tracks committed
+schema updates and provenance through the Glade Concepts watch. The
+workspace watch refreshes the catalog panes on the current handle when its
+data changes. Panes can load as soon as the catalog connects.
 Use **Show all concepts** to return to the overview. Zoom or fit the graph with
 its toolbar and drag the background to pan.
 
@@ -175,7 +161,8 @@ write. **Stop sharing** ends either grant.
 
 ## Verification
 
-`npm test` runs the Gryth plugin boundary, gateway, and Assistance transport tests.
+`npm run check` checks TypeScript. `npm test` covers the Gryth plugin
+boundary and the Glade and Assistance connection paths.
 The focused browser suites use real Gryth contexts, Grip Taps and Glial IndexedDB
 with fixture catalog responses.
 
@@ -186,17 +173,16 @@ node tests/task-save-recovery.browser.mjs /path/to/chrome
 node tests/clean-requirements.browser.mjs /path/to/chrome
 ```
 
-The live browser
-smoke test requires Chrome, the Glade node and supplier binaries, and a Python
-environment with Gyldan Native Shared available. It creates its own catalog.
+For a live smoke, launch the packaged viewer against a disposable catalog.
+The Chrome test checks that catalog requests use its Glade WebSocket and
+that HTTP requests serve only the website.
 
 ```sh
-python3 scripts/test-live-viewer.py --node /path/to/glade-node \
-  --supplier /path/to/gyldan-glade-api --chrome /path/to/chrome --local-access
+node scripts/test-direct-website.mjs http://127.0.0.1:5181/ \
+  ws://127.0.0.1:5179/ --automatic /path/to/chrome
 ```
 
-Omit `--local-access` to exercise browser-token access. Use `--client` for a
-Gyld client checkout outside the workzone.
+For a standalone build, replace `--automatic` with the path to its viewer key.
 
 With an Assistance-enabled dev viewer running, test pairing and revocation
 from an isolated browser profile.

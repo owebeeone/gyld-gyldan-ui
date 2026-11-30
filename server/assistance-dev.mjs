@@ -122,7 +122,7 @@ export function assistanceDev(env, workspace) {
       const root = resolve(userConfig.root ?? '.');
       const publicDir = userConfig.publicDir === false ? undefined : resolve(root, userConfig.publicDir ?? 'public');
       const configPath = privateConfig(filename, [root, publicDir, ...(userConfig.server?.fs?.allow ?? [])]);
-      const config = readConfig(configPath, env.GYLD_UI_GLADE_NODE);
+      const config = readConfig(configPath, env.GYLD_DIRECT_NODE);
       runtime = { config, allocations: resolve(dirname(configPath), 'allocations') };
       return {
         resolve: {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as pause } from 'node:timers/promises';
-import { evaluatePage, pageHelpers, waitFor, withChrome } from './test-live-viewer.mjs';
+import { evaluatePage, waitFor, withChrome } from './chrome-test.mjs';
 
 const [viewer, chrome, config, chopstitch, mode] = process.argv.slice(2);
 if (!viewer || !chrome || !config || !chopstitch || (mode !== undefined && mode !== '--write')) {
@@ -158,7 +158,17 @@ async function exerciseZoom(invoke, token, evaluate, click) {
 
 async function exercise(page, invoke) {
   const evaluate = (expression) => evaluatePage(page, expression);
-  const click = (name) => waitFor(name, () => evaluate(`(${pageHelpers.toString()})().click(${JSON.stringify(name)})`));
+  const click = (name) => waitFor(name, () => evaluate(`
+    (() => {
+      const button = [...document.querySelectorAll('button')].find((item) =>
+        item.getClientRects().length && !item.disabled
+        && (item.getAttribute('aria-label') ?? item.innerText).replace(/\\s+/g, ' ').trim() === ${JSON.stringify(name)}
+      );
+      if (!button) return false;
+      button.click();
+      return true;
+    })()
+  `));
   await page.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
