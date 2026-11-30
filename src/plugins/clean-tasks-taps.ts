@@ -3,7 +3,7 @@ import { DESKTOP_CURRENT, DESKTOP_WINDOWS } from '@grythjs/desktop';
 import { createAsyncValueTap, createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
 import { CATALOG, type Catalog } from '../catalog-connection';
-import { READ_PLAN, READ_REFRESH, READ_RESULT, type CatalogData, type ReadPlan } from '../catalog-reads';
+import { READ_PLAN, READ_REFRESH, READ_RESULT, READ_STATUS, type CatalogData, type ReadPlan } from '../catalog-reads';
 import { ACKNOWLEDGE_SAVE, EDITOR_PENDING, EDITOR_RECEIPTS, EDITOR_REJECTIONS, WRITE } from '../catalog-writes';
 import { editorDraft, type IndexedViewer } from '../indexed-viewer';
 import { OPEN_RECORD_LINK } from '../record-navigation-taps';
@@ -46,6 +46,7 @@ export const TASK_REPORT = defineGrip<Report>('Gyld.Tasks.Report', {});
 export const TASK = defineGrip<Readonly<{
   selected?: string; creating: boolean; writable: boolean; draft?: Readonly<Draft>;
   hide: boolean; openId: string; task?: Task; project?: string; handleLabel?: string; mountId: string; detailsDirty: boolean;
+  historyLoading: boolean; historyFailed: boolean;
   recordView: boolean; scopeMatches: boolean; originalHandle?: string | null; originalMount?: string;
 }>>('Gyld.Tasks.View');
 export const TASK_INTENT = defineGrip<(intent: Intent) => void>('Gyld.Tasks.Intent');
@@ -177,13 +178,14 @@ export function tasksTabTaps(storage: IndexedViewer, tabId: string, recordTool =
     createFunctionTap<{ view: typeof TASK; intent: typeof TASK_INTENT; more: typeof TASK_MORE; report: typeof TASK_REPORT }, {
       catalog: typeof CATALOG; location: typeof LOCATION; saved: typeof SAVED_TASKS; reports: typeof TASK_REPORTS;
       result: typeof READ_RESULT; locationModifier: typeof LOCATION_MODIFIER; send: typeof WRITE; refresh: typeof READ_REFRESH;
+      readStatus: typeof READ_STATUS;
       reconciled: typeof TASK_RECONCILED; pending: typeof EDITOR_PENDING; receipts: typeof EDITOR_RECEIPTS; rejections: typeof EDITOR_REJECTIONS;
       openRecord: typeof OPEN_RECORD_LINK; open: typeof DESKTOP_OPEN_TOOL; reveal: typeof DESKTOP_RETARGET_TAB;
       windows: typeof DESKTOP_WINDOWS; desktop: typeof DESKTOP_CURRENT;
     }>({
       provides: [TASK, TASK_INTENT, TASK_MORE, TASK_REPORT],
       homeParamGrips: [CATALOG, LOCATION, LOCATION_MODIFIER, SAVED_TASKS, TASK_REPORTS, READ_RESULT, WRITE, READ_REFRESH,
-        TASK_RECONCILED, EDITOR_PENDING, EDITOR_RECEIPTS, EDITOR_REJECTIONS, OPEN_RECORD_LINK, DESKTOP_OPEN_TOOL,
+        READ_STATUS, TASK_RECONCILED, EDITOR_PENDING, EDITOR_RECEIPTS, EDITOR_REJECTIONS, OPEN_RECORD_LINK, DESKTOP_OPEN_TOOL,
         DESKTOP_RETARGET_TAB, DESKTOP_WINDOWS, DESKTOP_CURRENT],
       compute({ getHomeParam: get }) {
         const catalog = get<'catalog'>(CATALOG);
@@ -284,7 +286,11 @@ export function tasksTabTaps(storage: IndexedViewer, tabId: string, recordTool =
             say({ error: error instanceof Error ? error.message : String(error) });
           });
         }
+        const status = get<'readStatus'>(READ_STATUS)?.state;
+        const awaitingHistory = Boolean(selected && catalog.watchHistory && (current.pages?.[scopeKey] ?? 1) === 1 && !data?.history);
         const view = Object.freeze({
+          historyLoading: awaitingHistory && (status?.type === 'loading' || status?.type === 'stale-while-revalidate'),
+          historyFailed: awaitingHistory && status?.type === 'error',
           selected, creating, writable, project, handleLabel: (data?.summary?.handle as { label?: string } | undefined)?.label,
           mountId: catalog.mount.mountId, detailsDirty: Boolean(draft && dirty(draft)), task: row, hide: current.hide ?? false, openId: current.openId ?? '',
           draft: draft ? Object.freeze({ ...draft, baseline: draft.baseline && Object.freeze({ ...draft.baseline }) })

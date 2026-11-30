@@ -1,4 +1,4 @@
-import { GyldCommandError } from './catalog-command-error.ts';
+import { CatalogChannelUnavailable, GyldCommandError } from './catalog-command-error.ts';
 import type { GyldRequest, GyldSelection } from './live-stream.ts';
 
 // The Glial transient channel capability. The launcher supplies its connected
@@ -58,7 +58,7 @@ export function directCatalogFactory<C extends Carrier>(
       if (!(credential instanceof Uint8Array) && 'secret' in credential) {
         credential = await redeemLaunch(channels, share, credential, ended.signal);
       }
-      return { catalog: new DirectCatalogSession(channels, share, credential, sessionId), ended: ended.signal, close };
+      return { catalog: new DirectCatalogSession(channels, share, credential, sessionId, ended.signal), ended: ended.signal, close };
     } catch (error) {
       close();
       throw error;
@@ -72,6 +72,101 @@ export interface DirectCatalogMount {
   roles: Array<{ id: string; label: string }>;
   workspaceWatch: boolean;
   conceptsWatch: boolean;
+  historySubscriptions?: boolean;
+}
+
+type HistoryResult = Record<string, unknown>;
+type HistoryEvent = { page: HistoryResult } | { error: unknown };
+type AuthenticatedChannel = { channel: Channel; context: Uint8Array; auth: ChannelAuthentication };
+
+const nonceKey = (nonce: Uint8Array) => [...nonce].join(',');
+
+class HistoryChannel {
+  private readonly listeners = new Map<string, (event: HistoryEvent) => void>();
+  private readonly lifetime = new AbortController();
+  private readonly link: Promise<AuthenticatedChannel>;
+  private users = 0;
+
+  constructor(connect: (signal: AbortSignal) => Promise<AuthenticatedChannel>, signal: AbortSignal) {
+    this.link = connect(AbortSignal.any([signal, this.lifetime.signal]));
+    void this.receive();
+  }
+
+  get closed() { return this.lifetime.signal.aborted; }
+
+  async *subscribe(body: object, unsubscribe: object, id: string, signal: AbortSignal) {
+    this.users++;
+    let listener: string | undefined;
+    let event: HistoryEvent | undefined;
+    let notify = () => {};
+    const stop = () => {
+      if (listener) this.listeners.delete(listener);
+      notify();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const { channel, context, auth } = await this.link;
+      const { nonce, frame } = await auth.request(context, body);
+      signal.throwIfAborted();
+      this.lifetime.signal.throwIfAborted();
+      listener = nonceKey(nonce);
+      this.listeners.set(listener, next => {
+        event = next;
+        notify();
+      });
+      channel.send(frame);
+      while (!signal.aborted) {
+        if (!event) await new Promise<void>(resolve => { notify = resolve; });
+        signal.throwIfAborted();
+        const next = event as HistoryEvent;
+        event = undefined;
+        if ('error' in next) throw next.error;
+        if (next.page.subscription !== id || typeof next.page.version !== 'string'
+            || !Array.isArray(next.page.events)
+            || (next.page.next_after !== null && typeof next.page.next_after !== 'string')) {
+          throw openFailure();
+        }
+        yield next.page;
+      }
+    } finally {
+      signal.removeEventListener('abort', stop);
+      stop();
+      this.users--;
+      if (!this.users) {
+        this.lifetime.abort();
+        void this.link.then(link => link.channel.close(), () => {});
+      } else if (listener && !this.closed) {
+        const { channel, context, auth } = await this.link;
+        const { frame } = await auth.request(context, unsubscribe);
+        if (!this.closed) channel.send(frame);
+      }
+    }
+  }
+
+  private async receive() {
+    try {
+      const { channel, context, auth } = await this.link;
+      while (!this.closed) {
+        const wire = await channel.receive();
+        const nonce = wire.slice(0, 32);
+        const key = nonceKey(nonce);
+        const listener = this.listeners.get(key);
+        if (!listener) continue;
+        let event: HistoryEvent;
+        try {
+          event = { page: await auth.reply(context, nonce, wire) as HistoryResult };
+        } catch (error) {
+          event = { error };
+        }
+        if (this.listeners.get(key) === listener) listener(event);
+      }
+    } catch (error) {
+      this.lifetime.abort(error);
+      for (const listener of this.listeners.values()) listener({ error });
+    } finally {
+      void this.link.then(link => link.channel.close(), () => {});
+    }
+  }
 }
 
 const encoder = new TextEncoder();
@@ -98,7 +193,7 @@ function join(...parts: Uint8Array[]) {
 }
 
 function openFailure() {
-  return new GyldCommandError('unavailable', 'The Gyldan channel is unavailable.');
+  return new CatalogChannelUnavailable();
 }
 
 function importKey(key: Uint8Array) {
@@ -197,9 +292,10 @@ export class DirectCatalogSession {
   private tail: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private readonly auth: Promise<ChannelAuthentication>;
+  private history?: HistoryChannel;
 
   constructor(private readonly channels: Channels, private readonly share: string, credential: Uint8Array | ViewerCredential,
-              private readonly sessionId: string) {
+              private readonly sessionId: string, private readonly ended = new AbortController().signal) {
     if (credential instanceof Uint8Array) {
       if (credential.length !== 32) throw new Error('The Gyldan viewer key must contain 32 bytes.');
       this.auth = importKey(credential).then(secret => new ChannelAuthentication(secret, share));
@@ -233,6 +329,15 @@ export class DirectCatalogSession {
 
   async *watchSelection(desktopId: number, revision: number, signal: AbortSignal): AsyncIterable<GyldSelection> {
     for await (const update of this.watch('selection', desktopId, revision, signal)) yield selection(update);
+  }
+
+  watchHistory(desktopId: number, revision: number, recordId: string, signal: AbortSignal) {
+    if (!this.history || this.history.closed) this.history = new HistoryChannel(signal => this.connect(signal), this.ended);
+    const id = crypto.randomUUID();
+    return this.history.subscribe(
+      this.scoped(desktopId, { op: 'viewer.history.subscribe', revision, subscription: id, record_id: recordId }),
+      this.scoped(desktopId, { op: 'viewer.history.unsubscribe', subscription: id }), id, signal,
+    );
   }
 
   async *watch(kind: 'workspace' | 'concepts' | 'selection', desktopId: number, revision: number, signal: AbortSignal) {

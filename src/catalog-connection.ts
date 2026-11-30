@@ -11,6 +11,7 @@ interface Mount {
   roles: Array<{ id: string; label: string }>;
   workspaceWatch?: boolean;
   conceptsWatch?: boolean;
+  historySubscriptions?: boolean;
 }
 export interface Catalog {
   key: string;
@@ -19,6 +20,7 @@ export interface Catalog {
   handle: string | null;
   invoke<T>(request: GyldRequest, signal?: AbortSignal): Promise<T>;
   watch(view: 'workspace' | 'concepts', signal: AbortSignal): AsyncIterable<Record<string, unknown>>;
+  watchHistory?(recordId: string, signal: AbortSignal): AsyncIterable<Record<string, unknown>>;
 }
 export interface DirectCatalogConnection {
   catalog: DirectCatalogSession;
@@ -103,6 +105,13 @@ export function connectionTaps(session: string, openDirect: OpenDirectCatalog) {
         yield* link.catalog.watch(kind, activeDesktop, next.revision, combined);
         throw new Error(`The ${kind} stream closed.`);
       },
+      watchHistory: destination.historySubscriptions ? async function* (recordId: string, signal: AbortSignal) {
+        const combined = AbortSignal.any([authority, signal]);
+        for await (const page of link.catalog.watchHistory(activeDesktop, next.revision, recordId, combined)) {
+          combined.throwIfAborted();
+          yield page;
+        }
+      } : undefined,
     }));
   }
 

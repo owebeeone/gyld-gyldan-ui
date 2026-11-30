@@ -4,3 +4,9 @@ export class GyldCommandError extends Error {
     this.name = 'GyldCommandError';
   }
 }
+
+export class CatalogChannelUnavailable extends GyldCommandError {
+  constructor() {
+    super('unavailable', 'The Gyldan channel is unavailable.');
+  }
+}

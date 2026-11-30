@@ -1,6 +1,7 @@
 import { defineGrip, grok } from '@grythjs/plugin-api';
 import { createAtomValueTap, createAsyncStreamMultiTap, createAsyncValueTap, createFunctionTap, type AsyncRequestState, type AsyncTapController, type DestinationParams } from '@owebeeone/grip-react';
 import { CATALOG, type Catalog } from './catalog-connection';
+import { CatalogChannelUnavailable } from './catalog-command-error';
 import { CATALOG_COMMIT } from './catalog-writes';
 import { GyldCommandError, type GyldRequest } from './live-stream';
 import { currentSnapshot, openReadSnapshots, type ReadSnapshot } from './catalog-snapshots';
@@ -16,10 +17,46 @@ export type CatalogData = Readonly<Record<string, Record<string, unknown>>>;
 export const READ_PLAN = defineGrip<ReadPlan>('Gyld.Catalog.ReadPlan');
 export const READ_RESULT = defineGrip<CatalogData | undefined>('Gyld.Catalog.ReadResult');
 const READ_PAYLOAD = defineGrip<Readonly<{ key: string; data: CatalogData }>>('Gyld.Catalog.ReadPayload');
+const REQUEST_STATUS = defineGrip<AsyncRequestState>('Gyld.Catalog.RequestStatus');
+const REQUEST_REFRESH = defineGrip<AsyncTapController>('Gyld.Catalog.RequestRefresh');
+type HistoryRead = Readonly<{ key: string } & (
+  { page: Record<string, unknown> } | { error: Error; failedAt: number }
+)>;
+const HISTORY_READ = defineGrip<HistoryRead>('Gyld.Catalog.HistoryRead');
+const HISTORY_RESTART = defineGrip<number>('Gyld.Catalog.HistoryRestart', 0);
 const SAVED_READS = defineGrip<readonly ReadSnapshot<CatalogData>[]>('Gyld.Catalog.SavedReads', []);
 export const READ_STATUS = defineGrip<AsyncRequestState>('Gyld.Catalog.ReadStatus');
 export const READ_REFRESH = defineGrip<AsyncTapController>('Gyld.Catalog.Refresh');
 const CHANGED = defineGrip<Readonly<{ scope: string; sequence: number; handles: number }>>('Gyld.Catalog.Changed');
+
+function historyRead(catalog: Catalog, plan: ReadPlan) {
+  if (!catalog.watchHistory) return undefined;
+  for (const [name, spec] of Object.entries(plan)) {
+    const record = spec.request.args.record_id;
+    if (spec.request.op === 'task.history' && typeof record === 'string' && !spec.request.args.after
+        && !spec.when && !spec.argsFrom && (spec.pages === undefined || spec.pages === 1)
+        && !Object.values(plan).some(other => other.when?.result === name
+          || Object.values(other.argsFrom ?? {}).some(source => source.result === name))) {
+      return { name, record };
+    }
+  }
+}
+
+const terminalHistoryError = (error: unknown): error is GyldCommandError => error instanceof GyldCommandError
+  && !(error instanceof CatalogChannelUnavailable) && error.code !== 'busy';
+
+function waitToReconnect(delay: number, signal: AbortSignal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const wake = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', wake);
+      resolve();
+    };
+    const timer = setTimeout(wake, delay);
+    signal.addEventListener('abort', wake, { once: true });
+  });
+}
 
 export const CONCEPTS_ENABLED = defineGrip<boolean>('Gyld.Concepts.Watch', false);
 export const CONCEPTS_RESTART = defineGrip<number>('Gyld.Concepts.Restart', 0);
@@ -31,6 +68,10 @@ export async function catalogReadTaps(pageId: string) {
   const snapshots = await openReadSnapshots<CatalogData>(pageId);
   const saved = createAtomValueTap(SAVED_READS, { initial: snapshots?.entries ?? [] });
   grok.registerTap(saved);
+  const historyRestart = createAtomValueTap(HISTORY_RESTART, { initial: 0 });
+  const historyRetries = new WeakMap<Catalog, Map<string, number>>();
+  const historyKey = (catalog: Catalog, key: string) => key + '\n' + (historyRetries.get(catalog)?.get(key) ?? 0);
+  grok.registerTap(historyRestart);
   let catalogVersion = 0;
   const restart = createAtomValueTap(CONCEPTS_RESTART, { initial: 0 });
   grok.registerTap(restart);
@@ -66,14 +107,16 @@ export async function catalogReadTaps(pageId: string) {
       commit?.scope === catalog.key ? commit.sequence : 0]);
   };
   grok.registerTap(createAsyncValueTap({
-    provides: READ_PAYLOAD, stateGrip: READ_STATUS, controllerGrip: READ_REFRESH,
+    provides: READ_PAYLOAD, stateGrip: REQUEST_STATUS, controllerGrip: REQUEST_REFRESH,
     cacheTtlMs: 60_000, keepStaleDataOnTransition: true,
     destinationParamGrips: [READ_PLAN, CATALOG, CHANGED, CATALOG_COMMIT],
     requestKeyOf: readKey,
     async fetcher(p, signal) {
       const catalog = p.get(CATALOG)!;
       const plan = p.get(READ_PLAN)!;
-      const data = await readCatalogPlan(catalog, plan, signal);
+      const history = historyRead(catalog, plan);
+      const ordinary = history ? Object.fromEntries(Object.entries(plan).filter(([name]) => name !== history.name)) : plan;
+      const data = await readCatalogPlan(catalog, ordinary, signal);
       signal.throwIfAborted();
       if (snapshots && catalog.snapshotScope !== undefined) {
         const key = planKey(catalog.snapshotScope, plan);
@@ -83,29 +126,119 @@ export async function catalogReadTaps(pageId: string) {
     },
   }));
 
-  grok.registerTap(createFunctionTap<{ result: typeof READ_RESULT }, {}, {
+  grok.registerTap(createAsyncStreamMultiTap({
+    provides: [HISTORY_READ],
+    destinationParamGrips: [CATALOG, READ_PLAN, HISTORY_RESTART],
+    requestKeyOf(p) {
+      const catalog = p.get(CATALOG);
+      const plan = p.get(READ_PLAN);
+      return catalog && plan && historyRead(catalog, plan) ? historyKey(catalog, planKey(catalog.key, plan)) : undefined;
+    },
+    subscribe(p, signal): AsyncIterable<HistoryRead> {
+      const catalog = p.get(CATALOG)!;
+      const plan = p.get(READ_PLAN)!;
+      const { record } = historyRead(catalog, plan)!;
+      const key = historyKey(catalog, planKey(catalog.key, plan));
+      return (async function* () {
+        let delay = 250;
+        while (!signal.aborted) {
+          try {
+            for await (const result of catalog.watchHistory!(record, signal)) {
+              signal.throwIfAborted();
+              delay = 250;
+              yield { key, page: freeze({ events: result.events, next_after: result.next_after }) };
+            }
+            signal.throwIfAborted();
+            throw new CatalogChannelUnavailable();
+          } catch (error) {
+            if (signal.aborted) return;
+            const terminal = terminalHistoryError(error);
+            yield {
+              key, failedAt: Date.now(),
+              error: terminal ? error : new Error('Connection to task history was interrupted. Reconnecting…'),
+            };
+            if (terminal) return;
+          }
+          await waitToReconnect(delay, signal);
+          delay = Math.min(delay * 2, 4000);
+        }
+      })();
+    },
+    mapEvent: (_p, result) => new Map([[HISTORY_READ, result]]),
+    cleanupDelayMs: 0, cacheLatest: true, retry: false,
+  }));
+
+  grok.registerTap(createFunctionTap<{ result: typeof READ_RESULT; status: typeof READ_STATUS; refresh: typeof READ_REFRESH }, {}, {
     payload: typeof READ_PAYLOAD; plan: typeof READ_PLAN; catalog: typeof CATALOG;
-    saved: typeof SAVED_READS; status: typeof READ_STATUS;
+    saved: typeof SAVED_READS; status: typeof REQUEST_STATUS; refresh: typeof REQUEST_REFRESH;
+    history: typeof HISTORY_READ; restart: typeof HISTORY_RESTART;
   }>({
-    provides: [READ_RESULT], destinationParamGrips: [READ_PAYLOAD, READ_PLAN, CATALOG, SAVED_READS, READ_STATUS],
+    provides: [READ_RESULT, READ_STATUS, READ_REFRESH],
+    destinationParamGrips: [READ_PAYLOAD, READ_PLAN, CATALOG, SAVED_READS, REQUEST_STATUS,
+      REQUEST_REFRESH, HISTORY_READ, HISTORY_RESTART],
     compute({ getDestParam: get }) {
       const catalog = get<'catalog'>(CATALOG);
       const plan = get<'plan'>(READ_PLAN);
-      const payload = get<'payload'>(READ_PAYLOAD);
-      if (!catalog || !plan) return new Map([[READ_RESULT, undefined]]);
+      const state = get<'status'>(REQUEST_STATUS);
+      const controller = get<'refresh'>(REQUEST_REFRESH);
+      type Outputs = Map<typeof READ_RESULT | typeof READ_STATUS | typeof READ_REFRESH,
+        CatalogData | AsyncRequestState | AsyncTapController | undefined>;
+      const output = (data: CatalogData | undefined, status: AsyncRequestState | undefined,
+        refresh: AsyncTapController | undefined): Outputs => {
+        const values: Outputs = new Map();
+        values.set(READ_RESULT, data);
+        values.set(READ_STATUS, status);
+        values.set(READ_REFRESH, refresh);
+        return values;
+      };
+      if (!catalog || !plan) return output(undefined, undefined, controller);
       const key = planKey(catalog.key, plan);
-      const state = get<'status'>(READ_STATUS);
-      if (state?.requestKey && (state.state.type === 'error' || state.state.type === 'stale-with-error')
-          && state.requestKey.startsWith(key + '\n')) {
-        const error = state.state.error;
-        if (error instanceof GyldCommandError && ['unauthorized', 'forbidden', 'selection_changed'].includes(error.code)) {
-          return new Map([[READ_RESULT, undefined]]);
-        }
+      const ordinary = state?.requestKey?.startsWith(key + '\n') ? state : undefined;
+      const ordinaryState = ordinary?.state;
+      const failure = ordinaryState?.type === 'error' || ordinaryState?.type === 'stale-with-error' ? ordinaryState.error : undefined;
+      if (failure instanceof GyldCommandError && ['unauthorized', 'forbidden', 'selection_changed'].includes(failure.code)) {
+        return output(undefined, ordinary, controller);
       }
-      if (payload?.key === key) return new Map([[READ_RESULT, payload.data]]);
+      const payload = get<'payload'>(READ_PAYLOAD);
       const cacheKey = catalog.snapshotScope === undefined ? undefined : planKey(catalog.snapshotScope, plan);
-      const entry = get<'saved'>(SAVED_READS)?.find(row => row.key === cacheKey && currentSnapshot(row));
-      return new Map([[READ_RESULT, entry && freeze(entry.data)]]);
+      const entry = payload?.key === key ? undefined :
+        get<'saved'>(SAVED_READS)?.find(row => row.key === cacheKey && currentSnapshot(row));
+      const data = payload?.key === key ? payload.data : entry && freeze(entry.data);
+      const subscribed = historyRead(catalog, plan);
+      if (!subscribed) return output(data, state, controller);
+
+      const scopedKey = historyKey(catalog, key);
+      const received = get<'history'>(HISTORY_READ);
+      const history = received?.key === scopedKey ? received : undefined;
+      const refresh = controller && {
+        ...controller,
+        retry(forceRefetch?: boolean) {
+          const active = get<'catalog'>(CATALOG);
+          const activePlan = get<'plan'>(READ_PLAN);
+          if (active !== catalog || !activePlan || planKey(catalog.key, activePlan) !== key) return;
+          let retries = historyRetries.get(catalog);
+          if (!retries) historyRetries.set(catalog, retries = new Map());
+          retries.set(key, (retries.get(key) ?? 0) + 1);
+          historyRestart.update(version => version + 1);
+          controller.retry(forceRefetch);
+        },
+      };
+      const scopedStatus = (next: AsyncRequestState['state']): AsyncRequestState =>
+        ({ requestKey: scopedKey, hasListeners: ordinary?.hasListeners ?? true, history: ordinary?.history ?? [], state: next });
+      if (!history && !failure) {
+        return output(undefined, scopedStatus({ type: 'loading', initiatedAt: Date.now(), retryAt: null }), refresh);
+      }
+      const current = data && { ...data };
+      if (current) {
+        delete current[subscribed.name];
+        if (history && 'page' in history) current[subscribed.name] = history.page;
+      }
+      if (history && 'error' in history) {
+        return output(current && Object.freeze(current), scopedStatus({
+          type: 'error', error: history.error, failedAt: history.failedAt, retryAt: null,
+        }), refresh);
+      }
+      return output(current && Object.freeze(current), ordinary, refresh);
     },
   }));
 

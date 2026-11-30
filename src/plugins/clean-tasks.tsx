@@ -145,7 +145,9 @@ function TaskEditor() {
       </fieldset>
     </form>
     {!creating && <section aria-label="Task history"><h4>History</h4>
-      {!task?.history_available ? <p>Task history is unavailable on this handle.</p>
+      {view.historyLoading ? <p role="status">Loading history…</p>
+        : view.historyFailed ? null
+        : !task?.history_available ? <p>Task history is unavailable on this handle.</p>
         : history.length ? <ul className="gyld-list">{history.map(item => <li key={item.id}>
           <time>{item.recorded_at}</time> · {item.author}{item.status && <p>{item.previous_status} → {item.status}</p>}
           {item.note && <p>{item.note}</p>}</li>)}</ul> : <p>No history yet.</p>}
