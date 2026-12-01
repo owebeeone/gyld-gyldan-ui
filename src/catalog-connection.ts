@@ -15,6 +15,7 @@ interface Mount {
 }
 export interface Catalog {
   key: string;
+  desktopId?: number;
   snapshotScope?: string;
   mount: Readonly<Mount>;
   handle: string | null;
@@ -22,6 +23,24 @@ export interface Catalog {
   watch(view: 'workspace' | 'concepts', signal: AbortSignal): AsyncIterable<Record<string, unknown>>;
   watchHistory?(recordId: string, signal: AbortSignal): AsyncIterable<Record<string, unknown>>;
 }
+
+/**
+ * Send one command, retrying briefly while the supplier is busy with another command.
+ * A busy reply means the command did not run, so a write with a request ID can retry too.
+ */
+export async function invokeWhenFree<T>(catalog: Catalog, request: GyldRequest, signal?: AbortSignal): Promise<T> {
+  for (const delay of [150, 350, 850, 1600, undefined]) {
+    try {
+      return await catalog.invoke<T>(request, signal);
+    } catch (error) {
+      if (!(error instanceof GyldCommandError) || error.code !== 'busy' || delay === undefined) throw error;
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
+      signal?.throwIfAborted();
+    }
+  }
+  throw new Error('Gyldan is busy.');
+}
+
 export interface DirectCatalogConnection {
   catalog: DirectCatalogSession;
   ended: AbortSignal;
@@ -77,6 +96,7 @@ export function connectionTaps(session: string, openDirect: OpenDirectCatalog) {
     handleScope.set(JSON.stringify([destination.mountId, handle]));
     catalog.set(Object.freeze({
       key: JSON.stringify([authorityGeneration, destination.mountId, activeDesktop, next.revision, handle]),
+      desktopId: activeDesktop,
       snapshotScope: JSON.stringify(['direct', destination.mountId, activeDesktop, handle]),
       mount: destination,
       handle,

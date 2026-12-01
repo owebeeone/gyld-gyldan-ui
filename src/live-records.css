@@ -32,6 +32,8 @@
 }
 
 .gyld-record-form textarea { resize: vertical; }
+.gyld-record-form :is(input, textarea)[aria-invalid="true"] { border-color: var(--gyld-error); }
+.gyld-field-conflict p { margin: 0.35rem 0; overflow-wrap: anywhere; }
 .gyld-record-form .gyld-requirement-input {
   padding: 0.65rem;
   border: 1px solid var(--gyld-line);
@@ -44,6 +46,18 @@
 .gyld-record-form .gyld-record-check { display: flex; align-items: center; gap: 0.4rem; }
 .gyld-record-form [role="alert"], .gyld-record-load-error [role="alert"] { color: var(--gyld-error); }
 .gyld-record-instructions { white-space: pre-wrap; }
+.gyld-record-form .gyld-task-references { border: 1px solid var(--gyld-line); border-radius: 0.35rem; padding: 0.65rem; }
+.gyld-task-references legend { font-weight: 650; }
+.gyld-task-references :is(ol, ul) { margin: 0; padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
+.gyld-task-references li + li { margin-block-start: 0.55rem; }
+.gyld-task-references small { display: block; }
+.gyld-task-reference-picker { display: grid; gap: 0.5rem; }
+.gyld-task-reference-picker button { text-align: start; }
+.gyld-record-presentation { overflow-wrap: anywhere; }
+.gyld-record-concept { color: var(--gyld-muted); }
+.gyld-record-presentation dt { font-weight: 600; }
+.gyld-record-presentation ul { margin: 0; padding-inline-start: 1.25rem; }
+.gyld-view .gyld-record-reference { text-align: start; }
 
 .gyld-record-form fieldset.gyld-new-document-sections[hidden] { display: none; }
 .gyld-document-sections { display: grid; gap: 0.75rem; min-width: 0; }
@@ -67,3 +81,13 @@
 }
 
 .gyld-view .gyld-record-primary:not(:disabled):hover { background: var(--gyld-ink); }
+
+.gyld-record-form [data-reference-field] p { margin: 0.35rem 0; }
+.gyld-record-form .gyld-reference-label { font-weight: 600; }
+.gyld-reference-picker {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  border: 1px solid var(--gyld-line);
+  border-radius: 0.35rem;
+}

@@ -2,7 +2,7 @@ import { defineGrip, DESKTOP_OPEN_TOOL, DESKTOP_RETARGET_TAB, DESKTOP_TAB_LINKS 
 import { createAtomValueTap, createAsyncValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
 import { CATALOG } from '../catalog-connection';
-import { READ_PLAN, READ_REFRESH, READ_RESULT, readCatalogPlan, type CatalogData, type ReadPlan } from '../catalog-reads';
+import { READ_PLAN, READ_REFRESH, READ_RESULT, READ_STATUS, readCatalogPlan, type CatalogData, type ReadPlan } from '../catalog-reads';
 import { ACKNOWLEDGE_SAVE, EDITOR_PENDING, EDITOR_RECEIPTS, EDITOR_REJECTIONS, WRITE, type Receipt } from '../catalog-writes';
 import { editorDraft, type IndexedViewer } from '../indexed-viewer';
 import { catalogMatchesLocation, LOCATION, LOCATION_MODIFIER, TOOL } from '../tool-links';
@@ -10,6 +10,7 @@ import { OPEN_RECORD_LINK } from '../record-navigation-taps';
 import { GyldCommandError, type DocumentSectionDraft, type GyldRequest, type RequirementDraft, type RequirementUpdate } from '../live-stream';
 import type { RecordPresence } from '../record-handles';
 import { isRequirementPriority, type RequirementPriorityDefinition } from '../requirement-priority';
+import { presentRecord, type RecordPresentation } from '../record-presentation';
 
 export type Concept = 'Document' | 'RequirementsDocument' | 'Design' | 'PlanDocument' | 'InstructionsDocument' | 'NoteDocument';
 export const types: Record<Concept, string> = {
@@ -34,9 +35,10 @@ type Persisted = Readonly<Record<string, Draft | undefined>>;
 export type Report = Readonly<{ error?: string; busy?: boolean; message?: string; requirement?: string }>;
 type RequirementRow = { record: Requirement; values: RequirementDraft; stale: boolean; validPriority: boolean };
 export type DocumentView = Readonly<{ row?: Row; selected?: string; canWrite: boolean; newDocument: boolean;
-  title: string; mount: string; sections: DocumentSectionDraft[]; requirements: Requirement[];
+  title: string; mount: string; presentation?: RecordPresentation; sections: DocumentSectionDraft[];
+  requirements: (Requirement & { display?: RecordPresentation })[];
   requirementRows: RequirementRow[]; missingRequirements: string[]; dirty: boolean; staleDocument: boolean;
-  priority?: RequirementPriorityDefinition; locked: boolean; wrongHandle: boolean }>;
+  priority?: RequirementPriorityDefinition; locked: boolean; wrongHandle: boolean; loadError?: string; retry?: () => void }>;
 export type Intent =
   | { kind: 'back' | 'edit' | 'cancel' | 'save' | 'add-section' | 'add-requirement' | 'reload' | 'reset-document' }
   | { kind: 'reset-requirement'; id: string }
@@ -62,7 +64,9 @@ export const LEGACY_DOCUMENT = defineGrip<boolean>('Gyld.Documents.LegacyRecord'
 export const DOCUMENT_LIST_ERROR = defineGrip<string>('Gyld.Documents.ListError', '');
 type ListIntent = { kind: 'open' | 'uuid'; value: string } | { kind: 'new' | 'open-id' };
 export const DOCUMENT_LIST_INTENT = defineGrip<(intent: ListIntent) => void>('Gyld.Documents.ListIntent');
-export const DOCUMENT_LIST = defineGrip<Readonly<{ mount: string; title: string; writable: boolean; rows?: Row[]; next: boolean }> | undefined>('Gyld.Documents.List');
+export const DOCUMENT_LIST = defineGrip<Readonly<{
+  mount: string; title: string; writable: boolean; rows?: Row[]; next: boolean; loadError?: string; refresh?: () => void;
+}> | undefined>('Gyld.Documents.List');
 const pageDemand = { ...editorDraft, glade_id: { id: 'gyld.viewer.documents.pages' } };
 const DIAGRAM_SOURCES = defineGrip<string[]>('Gyld.Documents.DiagramSources');
 export const DIAGRAMS = defineGrip<Readonly<Record<string, { url?: string; error?: string }>>>('Gyld.Documents.Preview');
@@ -71,10 +75,6 @@ export const DOCUMENT_SYNC = defineGrip<boolean>('Gyld.Documents.Sync');
 const emptyRequirement: Required<RequirementDraft> = { statement: '', acceptance_criteria: '', priority: '' };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const numbered = /^[1-9]\d*(?:\.[1-9]\d*)*$/;
-const sortSections = new Intl.Collator('en', { numeric: true });
-function sorted(items: DocumentSectionDraft[]) {
-  return [...items].sort((a, b) => sortSections.compare(a.section_number, b.section_number));
-}
 function values(row?: Row | Draft): DocumentValues {
   return { title: row?.title ?? '', description: row?.description ?? '', body: row?.body ?? '' };
 }
@@ -122,23 +122,38 @@ export function documentListTaps(storage: IndexedViewer, tabId: string, params?:
   const input = createAtomValueTap(DOCUMENT_UUID, { initial: '' });
   const error = createAtomValueTap(DOCUMENT_LIST_ERROR, { initial: '' });
   return [pages as unknown as Tap, input, error,
-    createFunctionTap<{ plan: typeof READ_PLAN; more: typeof MORE_DOCUMENTS; state: typeof DOCUMENT_LIST; intent: typeof DOCUMENT_LIST_INTENT }, {
-      catalog: typeof CATALOG; pages: typeof DOCUMENT_PAGES; data: typeof READ_RESULT; open: typeof OPEN_RECORD_LINK;
-    }>({
-      provides: [READ_PLAN, MORE_DOCUMENTS, DOCUMENT_LIST, DOCUMENT_LIST_INTENT],
-      homeParamGrips: [CATALOG, DOCUMENT_PAGES, READ_RESULT, OPEN_RECORD_LINK],
+    createFunctionTap<{ plan: typeof READ_PLAN }, { catalog: typeof CATALOG; pages: typeof DOCUMENT_PAGES }>({
+      provides: [READ_PLAN],
+      homeParamGrips: [CATALOG, DOCUMENT_PAGES],
       compute({ getHomeParam: home }) {
         const catalog = home<'catalog'>(CATALOG);
-        if (!catalog) return new Map<typeof READ_PLAN | typeof DOCUMENT_LIST, ReadPlan | undefined>([[READ_PLAN, {}], [DOCUMENT_LIST, undefined]]);
+        if (!catalog) return new Map([[READ_PLAN, {}]]);
         const scope = JSON.stringify([catalog.mount.mountId, catalog.handle]);
         const count = home<'pages'>(DOCUMENT_PAGES)?.[scope] ?? 1;
-        const data = home<'data'>(READ_RESULT);
-        const state = { mount: catalog.mount.mountId, title: (data?.summary?.handle as { label?: string } | undefined)?.label ?? catalog.mount.label,
-          writable: data?.summary?.read_only === false, rows: data?.list?.items as Row[] | undefined, next: Boolean(data?.list?.next_after) };
         const plan: ReadPlan = {
           summary: { request: { op: 'workspace.get', args: {} } },
           list: { request: { op: 'workspace.list', args: { view: 'documents' } }, rows: 'items', pages: count },
         };
+        return new Map([[READ_PLAN, plan]]);
+      },
+    }),
+    createFunctionTap<{ more: typeof MORE_DOCUMENTS; state: typeof DOCUMENT_LIST; intent: typeof DOCUMENT_LIST_INTENT }, {
+      catalog: typeof CATALOG; data: typeof READ_RESULT; open: typeof OPEN_RECORD_LINK;
+      status: typeof READ_STATUS; refresh: typeof READ_REFRESH;
+    }>({
+      provides: [MORE_DOCUMENTS, DOCUMENT_LIST, DOCUMENT_LIST_INTENT],
+      homeParamGrips: [CATALOG, READ_RESULT, OPEN_RECORD_LINK, READ_STATUS, READ_REFRESH],
+      compute({ getHomeParam: home }) {
+        const catalog = home<'catalog'>(CATALOG);
+        if (!catalog) return new Map([[DOCUMENT_LIST, undefined]]);
+        const scope = JSON.stringify([catalog.mount.mountId, catalog.handle]);
+        const data = home<'data'>(READ_RESULT);
+        const status = home<'status'>(READ_STATUS)?.state;
+        const refresh = home<'refresh'>(READ_REFRESH);
+        const state = { mount: catalog.mount.mountId, title: (data?.summary?.handle as { label?: string } | undefined)?.label ?? catalog.mount.label,
+          writable: data?.summary?.read_only === false, rows: data?.list?.items as Row[] | undefined, next: Boolean(data?.list?.next_after),
+          loadError: status?.type === 'error' || status?.type === 'stale-with-error' ? status.error.message : undefined,
+          refresh: refresh && (() => refresh.refresh(true)) };
         const more = () => {
           if (home<'catalog'>(CATALOG)?.key !== catalog.key || !state.next) return;
           const prior = pages.get() ?? {};
@@ -154,8 +169,8 @@ export function documentListTaps(storage: IndexedViewer, tabId: string, params?:
           if (uuid.test(id)) open?.({ toolId: TOOL.documentRecord, recordId: id.toLowerCase(), sourceTabId: tabId });
           else error.set('Enter a document UUID.');
         };
-        return new Map<typeof READ_PLAN | typeof MORE_DOCUMENTS | typeof DOCUMENT_LIST | typeof DOCUMENT_LIST_INTENT,
-          ReadPlan | typeof more | typeof state | typeof intent>([[READ_PLAN, plan], [MORE_DOCUMENTS, more],
+        return new Map<typeof MORE_DOCUMENTS | typeof DOCUMENT_LIST | typeof DOCUMENT_LIST_INTENT,
+          typeof more | typeof state | typeof intent>([[MORE_DOCUMENTS, more],
             [DOCUMENT_LIST, state], [DOCUMENT_LIST_INTENT, intent]]);
       },
     })];
@@ -185,14 +200,16 @@ export function documentRecordTaps(storage: IndexedViewer, tabId: string): Tap[]
       confirmation: typeof CONFIRM_DOCUMENT }, {
       catalog: typeof CATALOG; location: typeof LOCATION; locationModifier: typeof LOCATION_MODIFIER;
       result: typeof READ_RESULT; drafts: typeof DOCUMENT_DRAFTS; write: typeof WRITE; refresh: typeof READ_REFRESH;
+      status: typeof READ_STATUS;
       pending: typeof EDITOR_PENDING; receipts: typeof EDITOR_RECEIPTS; rejections: typeof EDITOR_REJECTIONS;
       acknowledge: typeof ACKNOWLEDGE_SAVE; reports: typeof DOCUMENT_REPORTS;
       open: typeof DESKTOP_OPEN_TOOL; retarget: typeof DESKTOP_RETARGET_TAB; tabs: typeof DESKTOP_TAB_LINKS;
+      openRecord: typeof OPEN_RECORD_LINK;
     }>({
       provides: [DOCUMENT_VIEW, DOCUMENT_DRAFT, DOCUMENT_INTENT, DIAGRAM_SOURCES, DOCUMENT_REPORT, CONFIRM_DOCUMENT],
-      homeParamGrips: [CATALOG, LOCATION, LOCATION_MODIFIER, READ_RESULT, DOCUMENT_DRAFTS, WRITE, READ_REFRESH,
+      homeParamGrips: [CATALOG, LOCATION, LOCATION_MODIFIER, READ_RESULT, DOCUMENT_DRAFTS, WRITE, READ_REFRESH, READ_STATUS,
         EDITOR_PENDING, EDITOR_RECEIPTS, EDITOR_REJECTIONS, ACKNOWLEDGE_SAVE, DOCUMENT_REPORTS,
-        DESKTOP_OPEN_TOOL, DESKTOP_RETARGET_TAB, DESKTOP_TAB_LINKS],
+        DESKTOP_OPEN_TOOL, DESKTOP_RETARGET_TAB, DESKTOP_TAB_LINKS, OPEN_RECORD_LINK],
       compute({ getHomeParam: home }) {
         const catalog = home<'catalog'>(CATALOG);
         if (!catalog) return new Map<typeof DOCUMENT_VIEW | typeof DOCUMENT_DRAFT | typeof CONFIRM_DOCUMENT, undefined>([
@@ -205,7 +222,7 @@ export function documentRecordTaps(storage: IndexedViewer, tabId: string): Tap[]
         const creating = !wrongHandle && link?.create === true;
         const data = home<'result'>(READ_RESULT);
         const row = data?.document?.id === selected ? data?.document as Row | undefined : undefined;
-        const sections = row ? sorted((data?.sections?.items ?? []) as DocumentSectionDraft[]) : [];
+        const sections = row ? (data?.sections?.items ?? []) as DocumentSectionDraft[] : [];
         const requirements = row ? linkedRequirements(data, row) : undefined;
         const sectionRevision = data?.sections?.revision as string | undefined;
         const canWrite = data?.summary?.read_only === false;
@@ -257,7 +274,7 @@ export function documentRecordTaps(storage: IndexedViewer, tabId: string): Tap[]
           const linked = record && linkedRequirements(fresh, record);
           if (!record?.editable || !linked) throw new Error('Gyldan did not return a complete editable document.');
           const remaining = Object.fromEntries(Object.entries(requirementEdits(previous)).filter(([id]) => !completed.has(id)));
-          const next = draftFor(record, sorted((fresh.sections?.items ?? []) as DocumentSectionDraft[]), fresh.sections?.revision as string | undefined);
+          const next = draftFor(record, (fresh.sections?.items ?? []) as DocumentSectionDraft[], fresh.sections?.revision as string | undefined);
           return { next: { ...next, id: previous.id, linked: remaining }, record, linked };
         }
 
@@ -398,11 +415,19 @@ export function documentRecordTaps(storage: IndexedViewer, tabId: string): Tap[]
         const requirementRows = (requirements ?? []).map(record => ({ record, values: edits[record.id] ?? requirementValues(record),
           stale: edits[record.id] !== undefined && edits[record.id].expected_revision !== record.revision,
           validPriority: isRequirementPriority(edits[record.id]?.priority ?? record.priority ?? '', priority) }));
+        const status = home<'status'>(READ_STATUS)?.state;
+        const openRecord = home<'openRecord'>(OPEN_RECORD_LINK);
+        const openReference = openRecord && ((kind: 'task' | 'document', id: string) => openRecord({
+          toolId: kind === 'task' ? TOOL.taskRecord : TOOL.documentRecord, recordId: id, sourceTabId: link?.sourceTabId,
+        }));
         const view: DocumentView = Object.freeze({ row, selected, canWrite, newDocument: creating, title: targetLabel, wrongHandle,
-          mount: catalog.mount.mountId, sections, requirements: requirements ?? [], priority,
+          mount: catalog.mount.mountId, presentation: presentRecord(row, openReference), sections, priority,
+          requirements: (requirements ?? []).map(requirement => ({ ...requirement, display: presentRecord(requirement, openReference) })),
           requirementRows, missingRequirements: requirements ? Object.keys(edits).filter(id => !requirements.some(row => row.id === id)) : [],
           dirty: !!active && (!sameValues(values(active), active.baseline ?? values(row)) || Object.keys(edits).length > 0),
           staleDocument: !!active?.baseline && !!row && active.revision !== row.revision && !sameValues(active.baseline, values(row)),
+          loadError: status?.type === 'error' || status?.type === 'stale-with-error' ? status.error.message : undefined,
+          retry: refresh && (() => refresh.retry(true)),
           locked: !!active && (!!active.attempt || !!active.recovery || !canWrite || (!creating && !requirements)) });
         const sources = [...new Set((active?.sections ?? sections).flatMap(section =>
           section.diagrams.map(diagram => diagram.source).filter(source => source.trim())))];

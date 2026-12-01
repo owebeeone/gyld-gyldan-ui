@@ -19,6 +19,7 @@ import { registerCleanHandles } from './plugins/clean-handles';
 import { registerCleanRelease } from './plugins/clean-release';
 import { registerCleanSessions } from './plugins/clean-sessions';
 import { registerCleanTasks } from './plugins/clean-tasks';
+import { registerGeneratedViews } from './plugins/generated-views';
 import { TOOL } from './tool-links';
 import { viewerToolbarTaps } from './viewer-toolbar-taps';
 import { ViewerToolbar } from './viewer-toolbar';
@@ -45,6 +46,7 @@ export async function boot(root: HTMLElement, openDirect: OpenDirectCatalog) {
   registerCleanSessions(storage);
   registerCleanActivity(storage);
   registerCleanRelease(storage);
+  registerGeneratedViews(storage);
   registerDesktopTaps(grok, {
     entry: `gyld-live-project:${pageId}`, persistence: storage.desktop,
     foundation: {

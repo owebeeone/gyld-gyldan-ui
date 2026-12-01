@@ -3,7 +3,7 @@ import { OPEN_RECORD_LINK } from './record-navigation-taps';
 import { createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
 import { CATALOG } from './catalog-connection';
-import { READ_PLAN, READ_REFRESH, READ_RESULT, type ReadPlan } from './catalog-reads';
+import { READ_PLAN, READ_REFRESH, READ_RESULT, READ_STATUS, type ReadPlan } from './catalog-reads';
 import { WRITE } from './catalog-writes';
 import { editorDraft, type IndexedViewer } from './indexed-viewer';
 import { LOCATION, LOCATION_MODIFIER, recordAt, TOOL } from './tool-links';
@@ -44,6 +44,7 @@ const FOLDER_PAGES = defineGrip<number>('Gyld.Folders.Pages', 1);
 export const FOLDER_VIEW = defineGrip<Readonly<{
   id?: string; mountId: string; writable: boolean; folderType?: string; title: string; subtitle?: string; form?: Form;
   items?: Item[]; next: boolean; graph?: FolderGraph; menu?: Menu;
+  loadError?: string; refresh?: () => void;
 }> | undefined>('Gyld.Folders.View');
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -79,12 +80,12 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
     }),
     createFunctionTap<{ view: typeof FOLDER_VIEW; intent: typeof FOLDER_INTENT }, {
       catalog: typeof CATALOG; location: typeof LOCATION; local: typeof LOCATION_MODIFIER; result: typeof READ_RESULT;
-      drafts: typeof FOLDER_DRAFTS; write: typeof WRITE; refresh: typeof READ_REFRESH; open: typeof DESKTOP_OPEN_TOOL;
+      drafts: typeof FOLDER_DRAFTS; write: typeof WRITE; refresh: typeof READ_REFRESH; status: typeof READ_STATUS; open: typeof DESKTOP_OPEN_TOOL;
       record: typeof OPEN_RECORD_LINK;
       opening: typeof OPEN_FOLDER; results: typeof OPEN_FOLDER_RESULTS; menu: typeof FOLDER_MENU;
     }>({
       provides: [FOLDER_VIEW, FOLDER_INTENT],
-      homeParamGrips: [CATALOG, LOCATION, LOCATION_MODIFIER, READ_RESULT, FOLDER_DRAFTS, WRITE, READ_REFRESH,
+      homeParamGrips: [CATALOG, LOCATION, LOCATION_MODIFIER, READ_RESULT, FOLDER_DRAFTS, WRITE, READ_REFRESH, READ_STATUS,
         DESKTOP_OPEN_TOOL, OPEN_RECORD_LINK, OPEN_FOLDER, OPEN_FOLDER_RESULTS, FOLDER_MENU],
       compute({ getHomeParam: home }) {
         const scope = home<'catalog'>(CATALOG);
@@ -181,12 +182,15 @@ export function folderTabTaps(storage: IndexedViewer, tabId: string, pane: Folde
           }).catch(error => report.set({ error: error instanceof Error ? error.message : String(error) }));
         };
         const activeMenu = home<'menu'>(FOLDER_MENU);
+        const status = home<'status'>(READ_STATUS)?.state;
         const state = Object.freeze({
           id, mountId, writable, folderType, title,
           subtitle: (data?.summary?.handle as { label?: string } | undefined)?.label ?? scope.mount.label,
           items, next: Boolean(page?.next_after), form: form && Object.freeze({ ...form }),
           ...(pane === 'explorer' && items ? { graph: layoutFolders(items) } : {}),
           menu: activeMenu?.key === scope.key && items?.some(item => item.id === activeMenu.id) ? activeMenu : undefined,
+          loadError: status?.type === 'error' ? status.error.message : undefined,
+          refresh: refresh && (() => refresh.refresh(true)),
         });
         return new Map<typeof FOLDER_VIEW | typeof FOLDER_INTENT, typeof state | typeof dispatch>(
           [[FOLDER_VIEW, state], [FOLDER_INTENT, dispatch]],

@@ -1,6 +1,6 @@
 import { defineGrip, grok } from '@grythjs/plugin-api';
 import { createAtomValueTap, createAsyncStreamMultiTap, createAsyncValueTap, createFunctionTap, type AsyncRequestState, type AsyncTapController, type DestinationParams } from '@owebeeone/grip-react';
-import { CATALOG, type Catalog } from './catalog-connection';
+import { CATALOG, invokeWhenFree, type Catalog } from './catalog-connection';
 import { CatalogChannelUnavailable } from './catalog-command-error';
 import { CATALOG_COMMIT } from './catalog-writes';
 import { GyldCommandError, type GyldRequest } from './live-stream';
@@ -8,6 +8,7 @@ import { currentSnapshot, openReadSnapshots, type ReadSnapshot } from './catalog
 
 export type ReadPlan = Record<string, {
   request: Omit<GyldRequest, 'v' | 'request_id'>;
+  bindingRevision?: string;
   pages?: number | 'all';
   rows?: string;
   when?: { result: string; field: string; value: string | boolean };
@@ -27,7 +28,9 @@ const HISTORY_RESTART = defineGrip<number>('Gyld.Catalog.HistoryRestart', 0);
 const SAVED_READS = defineGrip<readonly ReadSnapshot<CatalogData>[]>('Gyld.Catalog.SavedReads', []);
 export const READ_STATUS = defineGrip<AsyncRequestState>('Gyld.Catalog.ReadStatus');
 export const READ_REFRESH = defineGrip<AsyncTapController>('Gyld.Catalog.Refresh');
-const CHANGED = defineGrip<Readonly<{ scope: string; sequence: number; handles: number }>>('Gyld.Catalog.Changed');
+export const CHANGED = defineGrip<Readonly<{ scope: string; sequence: number; handles: number; sessions: number }>>('Gyld.Catalog.Changed');
+
+const inspectsSession = (plan: ReadPlan) => Object.values(plan).some(spec => spec.request.op === 'session.inspect');
 
 function historyRead(catalog: Catalog, plan: ReadPlan) {
   if (!catalog.watchHistory) return undefined;
@@ -84,11 +87,13 @@ export async function catalogReadTaps(pageId: string) {
       const catalog = p.get(CATALOG)!;
       let handles = 0;
       let sequence = 0;
+      let sessions = 0;
       for await (const event of catalog.watch('workspace', signal)) {
         if (event.type !== 'change') continue;
         if (event.handles === true) handles++;
         if (event.data === true) sequence = ++catalogVersion;
-        yield { scope: catalog.key, sequence, handles };
+        if (event.sessions === true) sessions = ++catalogVersion;
+        yield { scope: catalog.key, sequence, handles, sessions };
       }
     },
     mapEvent: (_p, event) => new Map([[CHANGED, Object.freeze(event)]]),
@@ -104,7 +109,7 @@ export async function catalogReadTaps(pageId: string) {
     const current = change?.scope === catalog.key ? change : undefined;
     const includesHandles = Object.values(plan).some(spec => spec.request.op === 'handle.list');
     return planKey(catalog.key, plan) + '\n' + JSON.stringify([current?.sequence ?? 0, includesHandles ? current?.handles ?? 0 : null,
-      commit?.scope === catalog.key ? commit.sequence : 0]);
+      commit?.scope === catalog.key ? commit.sequence : 0, inspectsSession(plan) ? current?.sessions ?? 0 : null]);
   };
   grok.registerTap(createAsyncValueTap({
     provides: READ_PAYLOAD, stateGrip: REQUEST_STATUS, controllerGrip: REQUEST_REFRESH,
@@ -118,7 +123,7 @@ export async function catalogReadTaps(pageId: string) {
       const ordinary = history ? Object.fromEntries(Object.entries(plan).filter(([name]) => name !== history.name)) : plan;
       const data = await readCatalogPlan(catalog, ordinary, signal);
       signal.throwIfAborted();
-      if (snapshots && catalog.snapshotScope !== undefined) {
+      if (snapshots && catalog.snapshotScope !== undefined && !inspectsSession(plan)) {
         const key = planKey(catalog.snapshotScope, plan);
         saved.set(snapshots.save({ key, data, savedAt: Date.now() }));
       }
@@ -196,11 +201,12 @@ export async function catalogReadTaps(pageId: string) {
       const ordinary = state?.requestKey?.startsWith(key + '\n') ? state : undefined;
       const ordinaryState = ordinary?.state;
       const failure = ordinaryState?.type === 'error' || ordinaryState?.type === 'stale-with-error' ? ordinaryState.error : undefined;
-      if (failure instanceof GyldCommandError && ['unauthorized', 'forbidden', 'selection_changed'].includes(failure.code)) {
+      if (failure instanceof GyldCommandError &&
+          ['unauthorized', 'forbidden', 'selection_changed', 'session_unavailable', 'metadata_changed'].includes(failure.code)) {
         return output(undefined, ordinary, controller);
       }
       const payload = get<'payload'>(READ_PAYLOAD);
-      const cacheKey = catalog.snapshotScope === undefined ? undefined : planKey(catalog.snapshotScope, plan);
+      const cacheKey = catalog.snapshotScope === undefined || inspectsSession(plan) ? undefined : planKey(catalog.snapshotScope, plan);
       const entry = payload?.key === key ? undefined :
         get<'saved'>(SAVED_READS)?.find(row => row.key === cacheKey && currentSnapshot(row));
       const data = payload?.key === key ? payload.data : entry && freeze(entry.data);
@@ -288,7 +294,7 @@ export async function catalogReadTaps(pageId: string) {
 
 function planKey(scope: string, plan: ReadPlan) {
   return JSON.stringify([scope, Object.entries(plan).map(([name, spec]) => [name, spec.request.op,
-    Object.entries(spec.request.args).sort(([a], [b]) => a.localeCompare(b)), spec.pages, spec.rows, spec.when,
+    Object.entries(spec.request.args).sort(([a], [b]) => a.localeCompare(b)), spec.pages, spec.rows, spec.when, spec.bindingRevision,
     ...(spec.argsFrom ? [Object.entries(spec.argsFrom).sort(([a], [b]) => a.localeCompare(b))] : [])])]);
 }
 
@@ -354,17 +360,9 @@ function validateRequirementPage(page: Record<string, unknown>, ids: Set<string>
   }
 }
 
-async function read(catalog: Catalog, request: GyldRequest, signal: AbortSignal) {
-  for (const delay of [150, 350, 850, undefined]) {
-    try {
-      return await catalog.invoke<Record<string, unknown>>(request, signal);
-    } catch (error) {
-      if (!(error instanceof GyldCommandError) || error.code !== 'busy' || delay === undefined) throw error;
-      await new Promise<void>(resolve => setTimeout(resolve, delay));
-      signal.throwIfAborted();
-    }
-  }
-  throw new Error('Gyldan is busy.');
+/** Read once, retrying briefly while the supplier is busy with another command. */
+export function read<T = Record<string, unknown>>(catalog: Catalog, request: GyldRequest, signal?: AbortSignal) {
+  return invokeWhenFree<T>(catalog, request, signal);
 }
 
 function freeze<T>(value: T): T {

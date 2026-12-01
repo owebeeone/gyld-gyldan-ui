@@ -33,14 +33,19 @@ export interface DocumentSectionEdit {
   items: DocumentSectionDraft[];
 }
 
+export type TaskFieldChanges = Record<string, string | string[]>;
+export type RecordChanges = Record<string, { property_id: string; base: string | null; value: string | null }>;
+type QueryInputs = Record<string, string | number | boolean>;
+
 export type GyldRequest = {
   v: 1;
   op: 'task.create' | 'document.create' | 'task.update' | 'document.update'
-    | 'task.get' | 'task.list' | 'task.history' | 'task.note' | 'task.transition'
-    | 'document.get' | 'document.requirements' | 'document.sections' | 'workspace.get' | 'workspace.list'
-    | 'handle.create' | 'handle.list' | 'record.provenance'
+    | 'task.get' | 'task.list' | 'task.history' | 'task.references' | 'task.note' | 'task.transition'
+    | 'document.get' | 'document.requirements' | 'document.sections' | 'workspace.get' | 'workspace.list' | 'workspace.views'
+    | 'concept.records' | 'concept.record' | 'concept.counts' | 'query.run' | 'record.update' | 'record.references'
+    | 'handle.create' | 'handle.list' | 'record.provenance' | 'session.inspect'
     | 'folder.create' | 'folder.move' | 'folder.remove' | 'command.status';
-  args: Record<string, string | boolean | RequirementDraft[] | RequirementUpdate | DocumentSectionDraft[] | DocumentSectionEdit>;
+  args: Record<string, string | number | boolean | RequirementDraft[] | RequirementUpdate | DocumentSectionDraft[] | DocumentSectionEdit | TaskFieldChanges | RecordChanges | QueryInputs>;
   request_id?: string;
 };
 

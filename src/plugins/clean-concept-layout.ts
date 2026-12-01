@@ -1,4 +1,4 @@
-import { layoutConceptFocus } from '../concept-focus-layout';
+import { cardHeight, cardWidth, layoutConceptFocus, type EdgeDrawing } from '../concept-focus-layout';
 import type { RecordPresence } from '../record-handles';
 
 export interface Concept extends RecordPresence {
@@ -43,34 +43,53 @@ export function conceptRelationships(concepts: readonly Concept[], focus?: strin
 }
 
 type Position = { x: number; y: number };
-const cardWidth = 13;
-const cardHeight = 2.8;
+const columnStep = cardWidth + 5;
+const rowStep = 4;
+const inset = 1.5;
 
-export function placeConcepts(concepts: Concept[], edges: ConceptEdge[], focus?: string) {
+export function placeConcepts(concepts: Concept[], edges: ConceptEdge[], focus?: string): {
+  positions: Map<string, Position>; width: number; height: number; drawings?: Map<string, EdgeDrawing>;
+} {
   if (focus) return layoutConceptFocus(concepts, edges, focus);
-  const parents = new Map<string, Set<string>>();
+  // Inheritance trees read left to right: each parent sits beside the middle of its subtypes.
+  const byId = new Map(concepts.map(concept => [concept.id, concept]));
+  const children = new Map<string, string[]>();
+  const hasParent = new Set<string>();
   for (const edge of edges) {
-    if (edge.kind !== 'inheritance') continue;
-    const list = parents.get(edge.source) ?? new Set();
-    list.add(edge.target);
-    parents.set(edge.source, list);
+    if (edge.kind !== 'inheritance' || edge.source === edge.target || !byId.has(edge.source) || !byId.has(edge.target)) continue;
+    children.set(edge.target, [...(children.get(edge.target) ?? []), edge.source]);
+    hasParent.add(edge.source);
   }
-  const unplaced = new Map(concepts.map(concept => [concept.id, concept]));
   const positions = new Map<string, Position>();
-  let column = 0;
-  let height = 0;
-  while (unplaced.size > 0) {
-    const ready = [...unplaced.keys()].filter(id => [...(parents.get(id) ?? [])].every(parent => positions.has(parent)));
-    // Cyclic schemas still display their remaining nodes and edges.
-    const ids = ready.length ? ready : [...unplaced.keys()];
-    ids.forEach((id, row) => {
-      positions.set(id, { x: 3.5 + column * 18, y: 2 + row * 4 });
-      unplaced.delete(id);
-    });
-    height = Math.max(height, 4 + ids.length * 4);
-    column++;
+  const seen = new Set<string>();
+  let row = 0;
+  let depth = 0;
+  const place = (id: string, level: number): number => {
+    seen.add(id);
+    depth = Math.max(depth, level);
+    const kids = (children.get(id) ?? []).filter(kid => !seen.has(kid)).map(kid => byId.get(kid)!).sort(compareConcepts);
+    const rows = kids.map(kid => seen.has(kid.id) ? undefined : place(kid.id, level + 1)).filter(value => value !== undefined);
+    const at = rows.length ? (rows[0] + rows[rows.length - 1]) / 2 : row++;
+    positions.set(id, { x: inset + level * columnStep, y: inset + at * rowStep });
+    return at;
+  };
+  for (const root of concepts.filter(concept => !hasParent.has(concept.id) && children.has(concept.id))) {
+    if (!seen.has(root.id)) place(root.id, 0);
   }
-  return { positions, width: 7 + (column - 1) * 18 + cardWidth, height };
+  const trees = row;
+  // Concepts without inheritance, or only in a cycle, fill a compact grid below the trees.
+  const standalone = concepts.filter(concept => !seen.has(concept.id));
+  const columns = Math.max(depth + 1, Math.round(Math.sqrt((standalone.length * rowStep) / columnStep)), 1);
+  const top = inset + trees * rowStep + (trees ? rowStep / 2 : 0);
+  standalone.forEach((concept, index) => positions.set(concept.id, {
+    x: inset + (index % columns) * columnStep, y: top + Math.floor(index / columns) * rowStep,
+  }));
+  const used = [...positions.values()];
+  return {
+    positions,
+    width: Math.max(...used.map(position => position.x)) + cardWidth + inset,
+    height: Math.max(...used.map(position => position.y)) + cardHeight + inset,
+  };
 }
 
 export function conceptEdgePath(source: Position, target: Position, kind: ConceptEdge['kind']) {

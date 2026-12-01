@@ -1,5 +1,5 @@
 import { DESKTOP_ZOOM } from '@grythjs/desktop';
-import { grok } from '@grythjs/plugin-api';
+import { defineGrip, grok } from '@grythjs/plugin-api';
 import { GladeClient } from '@gyld-assistance/client';
 import { loadSchema } from '@gyld-assistance/loader';
 import ir from '@gyld-assistance/schema';
@@ -7,10 +7,15 @@ import { AssistanceSupplier, json, type Observation, type Provider } from '@oweb
 import { advertise, bindAssistance } from '@owebeeone/glial-runtime/assistance/glade';
 import { GripAssistance, type ValueLocation } from '@owebeeone/glial-runtime/assistance/grip';
 
-const scalarGrips = new Set(['Doc.WorkspaceName', 'Desktop.Current', 'Desktop.FocusedWindow', DESKTOP_ZOOM.name]);
+// Instance scope: the registered tool label of this browser page's focused pane.
+export const FOCUSED_PANE = defineGrip<string | null>('Gyld.Assistance.FocusedPane', null);
+const scalarGrips = new Set([
+  'Doc.WorkspaceName', 'Desktop.Current', 'Desktop.FocusedWindow', DESKTOP_ZOOM.name, FOCUSED_PANE.name,
+]);
 const locationFields = new Set(['handleId', 'recordId', 'revision', 'mountId', 'create']);
 const minimumZoom = 0.7;
 const maximumZoom = 1.5;
+const maximumConceptLabelLength = 256;
 const writeValue = {
   type: 'object',
   properties: {
@@ -20,6 +25,30 @@ const writeValue = {
   required: ['ref', 'value'],
   additionalProperties: false,
 };
+const browseConceptRecords = {
+  type: 'object',
+  description: 'Open Browse records for an exact concept label in the focused Concepts pane.',
+  properties: { concept: { type: 'string', minLength: 1, maxLength: maximumConceptLabelLength } },
+  required: ['concept'],
+  additionalProperties: false,
+};
+
+export interface PaneNavigation {
+  observe(): { context: object; key: string } | undefined;
+  prepareBrowse(concept: string): () => void;
+}
+
+function browseLabel(args: unknown) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)
+      || !Object.hasOwn(args, 'concept') || Object.keys(args).length !== 1) {
+    throw new Error('Browse records requires a concept label.');
+  }
+  const { concept } = args as { concept: unknown };
+  if (typeof concept !== 'string' || !concept.trim() || concept.length > maximumConceptLabelLength) {
+    throw new Error('Enter the exact concept label, up to 256 characters.');
+  }
+  return concept;
+}
 
 function exposed({ grip, path }: ValueLocation) {
   if (scalarGrips.has(grip)) {
@@ -49,16 +78,17 @@ function exposed({ grip, path }: ValueLocation) {
   }
 }
 
-function viewerProjection(zoomWrites: boolean): Provider {
+function viewerProjection(navigation?: PaneNavigation, signal?: AbortSignal): Provider {
   const inspection = new GripAssistance(grok, {
     id: () => crypto.randomUUID(),
     exclude: location => !exposed(location),
-    readonly: ({ grip, role, path }) => !zoomWrites || grip !== DESKTOP_ZOOM.name || role !== 'owner' || path.length !== 0,
+    readonly: ({ grip, role, path }) => !navigation || grip !== DESKTOP_ZOOM.name || role !== 'owner' || path.length !== 0,
   });
   let sequence = 0;
   let previous = '';
+  let previousPane: ReturnType<PaneNavigation['observe']>;
   return {
-    capabilities: { version: '1', actions: zoomWrites ? { writeValue } : {} },
+    capabilities: { version: '1', actions: navigation ? { writeValue, browseConceptRecords } : {} },
     read(access) {
       const state = {
         values: inspection.read(access?.token ?? ''),
@@ -66,16 +96,23 @@ function viewerProjection(zoomWrites: boolean): Provider {
         subscriptions: 'unsupported',
       };
       const next = JSON.stringify(state);
-      if (next !== previous) {
+      const pane = navigation?.observe();
+      if (next !== previous || pane?.context !== previousPane?.context || pane?.key !== previousPane?.key) {
         previous = next;
+        previousPane = pane;
         sequence += 1;
       }
       return { revision: String(sequence), sequence, state };
     },
     async prepare(action, args, access) {
-      if (!zoomWrites || action !== 'writeValue' || !access) {
+      if (!navigation || !access) {
         throw new Error('This pairing does not allow the requested action.');
       }
+      if (action === 'browseConceptRecords') {
+        const commit = navigation.prepareBrowse(browseLabel(args));
+        return () => { signal?.throwIfAborted(); commit(); };
+      }
+      if (action !== 'writeValue') throw new Error('This pairing does not allow the requested action.');
       const value = (args as { value?: unknown } | null)?.value;
       if (typeof value !== 'number' || !Number.isFinite(value) || value < minimumZoom || value > maximumZoom) {
         throw new Error('Zoom must be a number from 0.7 to 1.5.');
@@ -88,7 +125,7 @@ function viewerProjection(zoomWrites: boolean): Provider {
 export interface InspectionStatus {
   label: string;
   paired: boolean;
-  zoomWrites: boolean;
+  writeActions: boolean;
   offers: { consumer: string; token: string }[];
 }
 
@@ -100,7 +137,7 @@ export interface InspectionSession {
 
 export async function openInspection(
   signal: AbortSignal,
-  zoomWrites: boolean,
+  navigation: PaneNavigation | undefined,
   update: (state: InspectionStatus) => void,
   disconnected: () => void,
 ): Promise<InspectionSession> {
@@ -143,12 +180,12 @@ export async function openInspection(
 
   function publishStatus() {
     if (ready && !closed) {
-      update({ label, offers: host.pending(), paired: host.isPaired(), zoomWrites });
+      update({ label, offers: host.pending(), paired: host.isPaired(), writeActions: navigation !== undefined });
     }
   }
 
-  const provider = viewerProjection(zoomWrites);
-  const localSnapshot = viewerProjection(false);
+  const provider = viewerProjection(navigation, signal);
+  const localSnapshot = viewerProjection();
   const host = new AssistanceSupplier(identity, provider, {
     now: Date.now,
     id: () => crypto.randomUUID(),

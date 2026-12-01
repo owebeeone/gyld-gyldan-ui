@@ -8,12 +8,12 @@ export function InspectionView() {
   return <div className="gyld-assistance" role="group" aria-label="Viewer assistance">
     {status ? <>
       <span>{status.label}</span>
-      {status.zoomWrites && <span>Zoom is the only editable setting.</span>}
+      {status.writeActions && <span>This pairing can change zoom and open concept record views.</span>}
       <span role="status">{status.paired ? 'Sharing viewer state' : status.offers.length ? 'Pairing requested' : 'Waiting for pairing'}</span>
       {status.offers.map(offer => <span key={offer.token}>
         <span>Agent {offer.consumer.slice(0, 48)}</span>
         <button onClick={() => intent?.({ type: 'accept', token: offer.token })}>
-          {status.zoomWrites ? 'Accept write pairing' : 'Accept pairing'}</button>
+          {status.writeActions ? 'Accept write pairing' : 'Accept pairing'}</button>
         <button onClick={() => intent?.({ type: 'decline', token: offer.token })}>Decline pairing</button>
       </span>)}
       <button onClick={() => intent?.({ type: 'stop' })}>Stop sharing</button>
@@ -25,8 +25,8 @@ export function InspectionView() {
       </details>
     </> : current?.starting ? <><span role="status">Starting inspection…</span>
       <button onClick={() => intent?.({ type: 'stop' })}>Cancel inspection</button></> : <>
-        <button onClick={() => intent?.({ type: 'start', canZoom: false })}>Enable inspection</button>
-        <button onClick={() => intent?.({ type: 'start', canZoom: true })}>Enable zoom writes</button>
+        <button onClick={() => intent?.({ type: 'start', writeActions: false })}>Enable inspection</button>
+        <button onClick={() => intent?.({ type: 'start', writeActions: true })}>Enable read/write inspection</button>
       </>}
     {current?.error && <span role="alert">{current.error}</span>}
   </div>;

@@ -50,7 +50,8 @@ async function attach(profile, getLaunchError) {
     }
     const name = join(profile, 'DevToolsActivePort');
     const discovery = await readFile(name, 'utf8').catch((error) => {
-      if (error.code !== 'ENOENT') {
+      // Windows reports EBUSY while Chrome is still writing the file.
+      if (error.code !== 'ENOENT' && error.code !== 'EBUSY') {
         throw error;
       }
       return '';

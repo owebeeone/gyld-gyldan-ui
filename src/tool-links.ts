@@ -4,8 +4,9 @@ import type { AtomTapHandle } from '@owebeeone/grip-react';
 export const TOOL = {
   handles: 'gyld.handles', handleExplorer: 'gyld.handle-explorer', concepts: 'gyld.concepts',
   folders: 'gyld.folders', folderExplorer: 'gyld.folder-explorer', folderResults: 'gyld.folder-results',
-  sessions: 'gyld.sessions', tasks: 'gyld.tasks', documents: 'gyld.documents', activity: 'gyld.activity',
+  sessions: 'gyld.sessions', sessionInspector: 'gyld.session-inspector', tasks: 'gyld.tasks', documents: 'gyld.documents', activity: 'gyld.activity',
   taskRecord: 'gyld.task-record', documentRecord: 'gyld.document-record',
+  generatedView: 'gyld.generated-view', viewLibrary: 'gyld.views',
   release: 'gyld.release-checklist',
 } as const;
 export type ToolId = typeof TOOL[keyof typeof TOOL];

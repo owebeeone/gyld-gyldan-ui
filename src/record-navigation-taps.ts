@@ -4,7 +4,10 @@ import { createAtomValueTap } from '@owebeeone/grip-react';
 import { CATALOG } from './catalog-connection';
 import { TOOL } from './tool-links';
 
-type RecordLink = Readonly<{ toolId: typeof TOOL.taskRecord | typeof TOOL.documentRecord; recordId?: string; sourceTabId?: string }>;
+type RecordLink = Readonly<(
+  { toolId: typeof TOOL.taskRecord | typeof TOOL.documentRecord; recordId?: string }
+  | { toolId: typeof TOOL.sessionInspector; recordId: string }
+) & { sourceTabId?: string }>;
 export const OPEN_RECORD_LINK = defineGrip<(link: RecordLink) => void>('Gyld.Records.Open');
 
 export function recordNavigationTaps() {

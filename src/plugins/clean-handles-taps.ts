@@ -2,7 +2,7 @@ import { defineGrip, DESKTOP_OPEN_TOOL, grok, main } from '@grythjs/plugin-api';
 import { createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
 import { CATALOG, SELECT_HANDLE } from '../catalog-connection';
-import { READ_PLAN, READ_RESULT, READ_REFRESH, type ReadPlan } from '../catalog-reads';
+import { READ_PLAN, READ_RESULT, READ_REFRESH, READ_STATUS, type ReadPlan } from '../catalog-reads';
 import { WRITE } from '../catalog-writes';
 import { editorDraft, type IndexedViewer } from '../indexed-viewer';
 import { TOOL, type ToolId } from '../tool-links';
@@ -21,6 +21,7 @@ type Readout = Readonly<{
   rows: ProjectHandle[]; active?: string | null; writable: boolean; mount: string; next: boolean;
   project?: { title?: string; purpose?: string; scope?: string };
   handle?: { label?: string };
+  loadError?: string; refresh?: () => void;
 }>;
 type GraphBounds = Readonly<{ width: number; height: number }>;
 type HandleGraph = Readonly<{
@@ -80,25 +81,28 @@ export function handlesTaps(storage: IndexedViewer, tabId: string, graph: boolea
     }),
     createFunctionTap<{ view: typeof HANDLE_VIEW; form: typeof HANDLE_FORM; intent: typeof HANDLE_INTENT }, {
       catalog: typeof CATALOG; result: typeof READ_RESULT; drafts: typeof DRAFTS; select: typeof SELECT_HANDLE;
-      write: typeof WRITE; refresh: typeof READ_REFRESH; open: typeof DESKTOP_OPEN_TOOL;
+      write: typeof WRITE; refresh: typeof READ_REFRESH; status: typeof READ_STATUS; open: typeof DESKTOP_OPEN_TOOL;
     }>({
       provides: [HANDLE_VIEW, HANDLE_FORM, HANDLE_INTENT],
-      homeParamGrips: [CATALOG, READ_RESULT, DRAFTS, SELECT_HANDLE, WRITE, READ_REFRESH, DESKTOP_OPEN_TOOL],
+      homeParamGrips: [CATALOG, READ_RESULT, DRAFTS, SELECT_HANDLE, WRITE, READ_REFRESH, READ_STATUS, DESKTOP_OPEN_TOOL],
       compute({ getHomeParam: get }) {
         const home = get<'catalog'>(CATALOG);
         if (!home) return new Map<typeof HANDLE_VIEW | typeof HANDLE_FORM | typeof HANDLE_INTENT, undefined>([[HANDLE_VIEW, undefined], [HANDLE_FORM, undefined], [HANDLE_INTENT, undefined]]);
         const result = get<'result'>(READ_RESULT);
         const mount = home.mount.mountId;
         const rows = (result?.handles?.handles ?? []) as ProjectHandle[];
+        const status = get<'status'>(READ_STATUS)?.state;
+        const refresh = get<'refresh'>(READ_REFRESH);
         const read: Readout = Object.freeze({
           rows, writable: result?.summary?.read_only === false, active: home.handle, mount,
           project: result?.summary?.project as Readout['project'],
           handle: result?.summary?.handle as Readout['handle'], next: Boolean(result?.handles?.cursor),
+          loadError: status?.type === 'error' ? status.error.message : undefined,
+          refresh: refresh && (() => refresh.refresh(true)),
         });
         const form = get<'drafts'>(DRAFTS)?.[mount];
         const choose = get<'select'>(SELECT_HANDLE);
         const write = get<'write'>(WRITE);
-        const refresh = get<'refresh'>(READ_REFRESH);
         const open = get<'open'>(DESKTOP_OPEN_TOOL);
         const persist = (next?: Form) => drafts.set({ ...drafts.get(), [mount]: next });
         const selectId = (row: ProjectHandle) => row.mode === 'mounted' ? null : row.id;

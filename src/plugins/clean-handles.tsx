@@ -2,7 +2,6 @@ import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { GripInput, useGrip } from '@owebeeone/grip-react';
 import { useId } from 'react';
 import { CONNECTION_STATUS } from '../catalog-connection';
-import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
 import type { IndexedViewer } from '../indexed-viewer';
 import { TOOL, type ToolId } from '../tool-links';
 import type { ProjectHandle } from '../handle-graph-layout';
@@ -31,8 +30,6 @@ function Handles({ graph }: { graph: boolean }) {
   const act = useGrip(HANDLE_INTENT);
   const report = useGrip(HANDLE_REPORT);
   const form = useGrip(HANDLE_FORM);
-  const status = useGrip(READ_STATUS)?.state;
-  const refresh = useGrip(READ_REFRESH);
   const connection = useGrip(CONNECTION_STATUS);
   const title = graph ? 'Handle Explorer' : 'Handles';
   if (!view || !act) return <section className="gyld-view"><h2>{title}</h2><p>Connect to Gyldan to view handles.</p></section>;
@@ -41,10 +38,10 @@ function Handles({ graph }: { graph: boolean }) {
   const label = (row: ProjectHandle) => `${row.label}${isActive(row) ? ' (current)' : ''}`;
   return <section className="gyld-view">
     <header className="gyld-view-header"><div><h2>{title}</h2><ScopeTitle project={view.project} handle={view.handle} /></div>
-      <button onClick={() => refresh?.refresh(true)}>Refresh handles</button>
+      <button onClick={view.refresh}>Refresh handles</button>
     </header>
     {report?.message && <p role="status">{report.message}</p>}
-    {(report?.error || status?.type === 'error') && <p role="alert">{report?.error ?? (status?.type === 'error' && status.error.message)}</p>}
+    {(report?.error || view.loadError) && <p role="alert">{report?.error ?? view.loadError}</p>}
     {!graph && <>
       {view.project?.purpose && <p>{view.project.purpose}</p>}
       {view.project?.scope && <p>{view.project.scope}</p>}

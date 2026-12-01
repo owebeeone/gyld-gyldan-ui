@@ -50,6 +50,9 @@ viewer and editor in a separate pane. Reopening a record on the same handle
 reveals the existing pane. The list retains its filters and paging. Use
 **New live task** or **New live document** to open a new editor. The record
 pane shows the committed revision and offers editing where the supplier permits it.
+In **Edit task**, the effective Gyldan concept supplies the available fields.
+**Follows up** picks tasks and **Evidence** picks task history entries. Add,
+remove, or reorder entries before choosing **Save task**.
 **New Document** offers Document, Requirements, Design, Plan, Instructions,
 and Note. For Requirements, add a description and the initial requirements
 in the order you want them shown. The renderer follows that order and displays
@@ -99,6 +102,13 @@ Folders displays project-related folders and their visible members. Sessions,
 Concepts, Activity, and Release checklist read the same scoped handle through
 the Glade connection. Activity shows published work item outputs. Release
 checks reflect the project's requirements and recorded verifications.
+
+Choose **Inspect session** from **Sessions** to see the last context the agent
+acknowledged, the delivery awaiting confirmation, the current lens changes
+pending delivery, and submissions and commands from the agent. Expand a changed
+record to see its before and after values. Delivery acknowledgements apply to
+the whole context. The inspector refreshes with the workspace watch and also
+has a manual refresh control.
 
 **Concepts** loads the schema visible on the active handle and lists each
 concept's direct parents. Choose **Graph view** to inspect inheritance and
@@ -154,12 +164,55 @@ node "$BRIDGE/node_modules/tsx/dist/cli.mjs" --tsconfig "$BRIDGE/tsconfig.json" 
   "$BRIDGE/src/cli.ts" "$ASSISTANCE_RUN/config.json" "$CHOPSTITCH_WZ/taut/corpus/glade.ir.json"
 ```
 
-Accept the intended pairing in the browser. **Enable zoom writes** offers a
-separate grant for desktop scale only. It accepts values from 70% through
-150% and uses a writable reference from a fresh `readState` before each
-write. **Stop sharing** ends either grant.
+Accept the intended pairing in the browser. **Enable read/write inspection**
+offers a grant to change desktop scale and open concept record lists. Scale
+writes use a writable reference from a fresh `readState` and accept values
+from 70% through 150%. To open a record list, focus the Concepts pane and
+invoke `browseConceptRecords` with the concept's exact displayed label and
+the sequence and revision from a fresh `readState`. **Stop sharing** ends
+either grant.
+
+## Generated views
+
+**Views** opens the metadata-driven launcher. It includes the work-item
+list and history and requirements documents with editable linked rows.
+
+Generated History uses a registered query. Like the other generated
+collections, it refreshes from the workspace watch. The separate Tasks pane
+uses its dedicated history stream. The Features record view lists linked
+Requirements. Generated detail views also show incoming single references
+defined by the active handle's schema.
+
+Choose **Browse concepts**, then **Browse records** beside a concept. The
+generated list and record views use the schema of that desktop's selected
+handle. Concepts added by an overlay appear when that overlay is selected.
+Record browsing respects the project's record scope. On a writable
+connection, tasks and documents open their own editors. Other project
+records whose concept the supplier's write policy covers, such as Features,
+Requirements, and Issues, get a generated editor for their text fields and
+single references, such as a Requirement's Feature. **Choose** searches the
+visible targets. A field with a choice validator in the effective schema
+uses a select. The
+supplier's Python `Form` definitions set field order and single-line fields.
+Concurrent saves update untouched fields, and only a field changed to
+different values by both editors asks to keep the draft or use the latest.
+Generated panels follow the selected handle on their desktop.
+
+The Concepts viewer shows how many records of each concept are visible on
+the selected handle, and the count in each inherited handle when there is
+more than one. The counts refresh shortly after each commit. In graph
+view, the overview lays out inheritance as a tree and draws a concept's
+references when you point at it. Focusing a concept places the concepts
+that refer to it on the left, the concepts it refers to on the right, its
+parents above, and its subtypes below. The table under the graph lists each
+relationship with its field, record count, and **Browse records**.
 
 ## Verification
+
+The generated-view integration check uses a disposable catalog with an
+overlay-only field and opens the real viewer in Chrome. Build the frontend
+and supplier, then run `gyldan-viewer/tools/test_generated_views.py` from
+the workzone with `--web`, `--node`, `--supplier`, and `--chrome`.
 
 `npm run check` checks TypeScript. `npm test` covers the Gryth plugin
 boundary and the Glade and Assistance connection paths.
@@ -192,6 +245,7 @@ node scripts/test-assistance.mjs http://127.0.0.1:5174 /path/to/chrome \
   "$ASSISTANCE_RUN/config.json" "$CHOPSTITCH_WZ" --write
 ```
 
-Omit `--write` to test read-only pairing.
+Omit `--write` to test read-only pairing. With `--write`, the smoke check
+also exercises approved record navigation and zoom changes.
 
 See [architecture and repository layout](docs/architecture.md).

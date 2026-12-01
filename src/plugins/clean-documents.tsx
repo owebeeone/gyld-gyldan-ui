@@ -5,10 +5,10 @@ import type { IndexedViewer } from '../indexed-viewer';
 import { documentListTaps, documentRecordTaps, DOCUMENT_LIST, DOCUMENT_LIST_INTENT, DOCUMENT_LIST_ERROR,
   DOCUMENT_VIEW, DOCUMENT_DRAFT, DOCUMENT_INTENT, DOCUMENT_REPORT, DOCUMENT_UUID, DOCUMENT_SYNC, MORE_DOCUMENTS,
   DIAGRAMS, LEGACY_DOCUMENT, types, type Concept } from './clean-documents-taps';
-import { READ_STATUS, READ_REFRESH } from '../catalog-reads';
 import type { RequirementDraft } from '../live-stream';
 import { priorityLabel, type RequirementPriorityDefinition } from '../requirement-priority';
 import { RecordHandles } from '../record-handles';
+import { RecordFields } from '../record-fields';
 import { writeFolderDrag } from '../folder-drag';
 import { gripTextField } from '../grip-text-field';
 import '../live-records.css';
@@ -36,8 +36,6 @@ function DocumentList() {
   const list = useGrip(DOCUMENT_LIST);
   const act = useGrip(DOCUMENT_LIST_INTENT);
   const error = useGrip(DOCUMENT_LIST_ERROR);
-  const refresh = useGrip(READ_REFRESH);
-  const status = useGrip(READ_STATUS)?.state;
   const paging = useGrip(MORE_DOCUMENTS);
   const openId = useGrip(DOCUMENT_UUID);
   if (!list || !act) return <section className="gyld-view"><h2>Document List</h2><p>Connect to Gyldan to view documents.</p></section>;
@@ -46,8 +44,8 @@ function DocumentList() {
       {list.writable && <button type="button" onClick={() => act({ kind: 'new' })}>New Document</button>}
     </header>
     <section className="gyld-section" aria-label="Project documents"><h3>Project documents</h3>
-      <button type="button" onClick={() => refresh?.refresh(true)}>Refresh documents</button>
-      {(status?.type === 'error' || status?.type === 'stale-with-error') && <p role="alert">{status.error.message}</p>}
+      <button type="button" onClick={list.refresh}>Refresh documents</button>
+      {list.loadError && <p role="alert">{list.loadError}</p>}
       {list.rows ? list.rows.length ? <ul className="gyld-list">{list.rows.map(row => <li key={row.id}>
         <button type="button" draggable={list.writable} onDragStart={event => writeFolderDrag(event, list.mount, row.id)}
           onClick={() => act({ kind: 'open', value: row.id })}>{row.title ?? 'Untitled document'}</button><RecordHandles record={row} />
@@ -68,8 +66,6 @@ function DocumentRecord() {
   const act = useGrip(DOCUMENT_INTENT);
   const report = useGrip(DOCUMENT_REPORT);
   useGrip(DOCUMENT_SYNC);
-  const load = useGrip(READ_STATUS)?.state;
-  const refresh = useGrip(READ_REFRESH);
   const images = useGrip(DIAGRAMS);
   if (!state || !act) return <section className="gyld-view"><h2>Document Viewer/Editor</h2><p>Connect to Gyldan to view this document.</p></section>;
   return <section className="gyld-view">
@@ -78,12 +74,13 @@ function DocumentRecord() {
     </header>
     {report?.message && <p role="status">{report.message}</p>}
     {report?.error && (!draft || !state.requirementRows.some(item => item.record.id === report.requirement)) && <p role="alert">{report.error}</p>}
-    {(load?.type === 'error' || load?.type === 'stale-with-error') && <p role="alert">{load.error.message} <button type="button" onClick={() => refresh?.retry(true)}>Retry</button></p>}
+    {state.loadError && <p role="alert">{state.loadError} <button type="button" onClick={state.retry}>Retry</button></p>}
     {state.wrongHandle ? <p>This document belongs to a different handle. Return to that handle to open it.</p>
       : draft ? <DocumentEditor key={state.newDocument ? state.mount : draft.id} />
       : state.row ? <section className="gyld-section" aria-label="Document details">
         <h3>{state.row.title ?? 'Untitled document'}</h3><RecordHandles record={state.row} />
-        <p>{state.row.description}</p><p className="gyld-record-instructions">{state.row.body}</p>
+        {state.presentation ? <RecordFields presentation={state.presentation} />
+          : <><p>{state.row.description}</p><p className="gyld-record-instructions">{state.row.body}</p></>}
         <dl className="gyld-fields"><dt>Record ID</dt><dd><code>{state.row.id}</code></dd><dt>Revision</dt><dd>{state.row.revision}</dd></dl>
         {state.row.editable && state.canWrite && <button type="button" onClick={() => act({ kind: 'edit' })}>Edit Document</button>}
         {state.row.sectioned && <section aria-label="Document sections"><h4>Sections</h4>
@@ -98,8 +95,10 @@ function DocumentRecord() {
         {state.row.concept === 'RequirementsDocument' && <section aria-label="Linked requirements">
           <h4>Linked requirements</h4>
           {state.requirements.length ? <ul>{state.requirements.map(req => <li key={req.id}>
-            <strong>{req.statement}</strong><RecordHandles record={req} /><p>{req.acceptance_criteria}</p>
-            <p>{req.priority} {req.status}</p></li>)}</ul> : <p>No requirements are linked to this document.</p>}
+            <strong>{req.statement}</strong><RecordHandles record={req} />
+            {req.display ? <RecordFields presentation={req.display} />
+              : <><p>{req.acceptance_criteria}</p><p>{req.priority} {req.status}</p></>}
+          </li>)}</ul> : <p>No requirements are linked to this document.</p>}
         </section>}
       </section> : state.selected ? <p role="status">Opening document…</p> : <p>Choose a document from the list.</p>}
   </section>;

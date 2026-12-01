@@ -2,7 +2,6 @@ import { addEntry, defineGrip, type GrythPlugin } from '@grythjs/plugin-api';
 import { GripInput, useGrip } from '@owebeeone/grip-react';
 import { useId, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { folderTabTaps, FOLDER_INTENT, FOLDER_VIEW, FOLDER_REPORT, FOLDER_DROP, type FolderIntent, type FolderPane, type Item } from '../folders-taps';
-import { READ_REFRESH, READ_STATUS } from '../catalog-reads';
 import { locationLink, TOOL } from '../tool-links';
 import type { IndexedViewer } from '../indexed-viewer';
 import { RecordHandles } from '../record-handles';
@@ -36,8 +35,6 @@ function Folders({ pane }: { pane: FolderPane }) {
   const intent = useGrip(FOLDER_INTENT);
   const report = useGrip(FOLDER_REPORT);
   const hover = useGrip(FOLDER_DROP);
-  const read = useGrip(READ_STATUS)?.state;
-  const refresh = useGrip(READ_REFRESH);
   const menuId = useId();
   if (!view || !intent) return <section className="gyld-view"><h2>Folders</h2><p>Connect to Gyldan to view folders.</p></section>;
   const { id, mountId, form, title, items, writable } = view;
@@ -87,13 +84,13 @@ function Folders({ pane }: { pane: FolderPane }) {
         {id && pane === 'list' && <button onClick={() => intent({ kind: 'back' })}>Back to project folders</button>}
         {pane !== 'results' && writable && <button disabled={locked}
           onClick={() => intent({ kind: 'form', mode: 'create', id })}>New Folder</button>}
-        <button onClick={() => refresh?.refresh(true)}>Refresh</button>
+        <button onClick={view.refresh}>Refresh</button>
       </div>
     </header>
     <div className="gyld-view-body">
       {report?.message && <p role="status">{report.message}</p>}
       {report?.error && <p role="alert">{report.error}</p>}
-      {read?.type === 'error' && <p role="alert">{read.error.message}</p>}
+      {view.loadError && <p role="alert">{view.loadError}</p>}
       {form && <form className="gyld-section gyld-record-form" onSubmit={event => { event.preventDefault(); intent({ kind: 'submit' }); }}>
         <h3>{form.mode === 'move' ? 'File a record' : form.mode === 'remove' ? `Remove ${form.title ?? 'folder'}?` : 'Create folder'}</h3>
         <fieldset disabled={locked}>

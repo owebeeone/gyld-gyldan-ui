@@ -13,6 +13,7 @@ if (!viewer || !chrome || !config || !chopstitch || (mode !== undefined && mode 
 }
 const writeMode = mode === '--write';
 const zoomGrip = 'Desktop.UiZoom';
+const focusedPaneGrip = 'Gyld.Assistance.FocusedPane';
 
 async function withMcp(exercise) {
   const bridge = resolve(chopstitch, 'glial-assistance-mcp');
@@ -84,7 +85,7 @@ function readValues(result, allowZoomWrites = false) {
   const { state } = result.payload;
   const allowlist = new Set([
     'Doc.WorkspaceName', 'Desktop.Current', 'Desktop.FocusedWindow',
-    'Desktop.TabLinks', 'Gyld.ViewLocation', zoomGrip,
+    'Desktop.TabLinks', 'Gyld.Destination', focusedPaneGrip, zoomGrip,
   ]);
   assert.ok(state.values.length > 0, 'The paired projection was empty');
   assert.ok(state.values.every((entry) => allowlist.has(entry.grip)), 'A grip outside the viewer allowlist was exposed');
@@ -104,8 +105,8 @@ function readValues(result, allowZoomWrites = false) {
   return state.values;
 }
 
-const hasDocumentTab = (values) => values.some((entry) =>
-  entry.grip === 'Desktop.TabLinks' && entry.path.at(-1) === 'toolId' && entry.value === 'gyld.documents');
+const focusedPane = (values) => values.find((entry) =>
+  entry.grip === focusedPaneGrip && entry.role === 'owner' && entry.path.length === 0)?.value;
 
 async function exerciseZoom(invoke, token, evaluate, click) {
   const readZoom = async () => {
@@ -173,13 +174,13 @@ async function exercise(page, invoke) {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
   await page.send('Page.navigate', { url: viewer });
-  await click(writeMode ? 'Enable zoom writes' : 'Enable inspection');
+  await click(writeMode ? 'Enable read/write inspection' : 'Enable inspection');
   const label = await waitFor('the browser inspection label', () =>
     evaluate('document.body?.innerText.match(/Gryth viewer · [0-9a-f]{8}/)?.[0]'));
   await evaluate("document.querySelector('.gyld-assistance-snapshot summary').click()");
   const snapshot = () => evaluate(`JSON.parse(document.querySelector('[aria-label="Shared viewer state"]')?.textContent ?? 'null')`);
   const initial = await waitFor('the local state snapshot', snapshot);
-  assert.equal(hasDocumentTab(readValues({ status: 'observed', payload: initial })), false);
+  readValues({ status: 'observed', payload: initial });
   const session = await waitFor('this browser’s MCP session', async () => {
     const { sessions } = await invoke('listSessions');
     const matching = sessions.filter((item) => item.identity.application === 'gyld-viewer' && item.label === label);
@@ -198,30 +199,51 @@ async function exercise(page, invoke) {
     const result = await invoke('pairingStatus', { token });
     return result.status === 'accepted' && result;
   });
-  assert.deepEqual(Object.keys(accepted.payload.capabilities.actions), writeMode ? ['writeValue'] : []);
+  assert.deepEqual(Object.keys(accepted.payload.capabilities.actions).sort(), writeMode ? ['browseConceptRecords', 'writeValue'] : []);
   const before = readValues(await invoke('readState', { token }), writeMode);
   assert.ok(before.some((entry) => entry.grip === 'Doc.WorkspaceName' && typeof entry.value === 'string'), 'No workspace state was exposed');
-  assert.equal(hasDocumentTab(before), false, 'The fresh viewer already had a document tab');
   await click('Open live Documents');
-  await waitFor('the Documents selection in MCP state', async () =>
-    hasDocumentTab(readValues(await invoke('readState', { token }), writeMode)));
+  await waitFor('the Document List pane in MCP state', async () =>
+    focusedPane(readValues(await invoke('readState', { token }), writeMode)) === 'Document List');
   await click('Refresh state');
-  await waitFor('the Documents selection in the refreshed local snapshot', async () =>
-    hasDocumentTab(readValues({ status: 'observed', payload: await snapshot() })));
+  await waitFor('the Document List pane in the refreshed local snapshot', async () =>
+    focusedPane(readValues({ status: 'observed', payload: await snapshot() })) === 'Document List');
+  const browse = ({ payload: { sequence, revision } }, args) => invoke('invokeAction', {
+    token, action: 'browseConceptRecords', arguments: args, expected: { sequence, revision },
+  });
+  const documentList = await invoke('readState', { token });
+  assert.equal((await browse(documentList, { concept: 'Component' })).status, writeMode ? 'invalid' : 'unsupported',
+    'Navigation must require the write grant and a focused Concepts pane');
+  await click('+ Concepts');
+  const concepts = await waitFor('the Concepts pane in MCP state', async () => {
+    const observed = await invoke('readState', { token });
+    return focusedPane(readValues(observed, writeMode)) === 'Concepts' && observed;
+  });
   if (writeMode) {
+    assert.equal((await browse(documentList, { concept: 'Component' })).status, 'conflict');
+    await waitFor('the Component concept in the active view', () =>
+      evaluate("Boolean(document.querySelector('[aria-label=\"Browse records for Component\"]'))"));
+    const ready = await invoke('readState', { token });
+    assert.equal((await browse(ready, { concept: 'Component', extra: true })).status, 'invalid');
+    assert.equal((await browse(ready, { concept: 'No matching concept' })).status, 'invalid');
+    assert.equal((await browse(ready, { concept: 'Component' })).status, 'applied');
+    await waitFor('the Component record list opened by MCP', () => evaluate(
+      "[...document.querySelectorAll('[data-generated-panel=\"list\"] h2')].some(heading => heading.textContent === 'Component')"));
     await exerciseZoom(invoke, token, evaluate, click);
   }
   await click('Stop sharing');
   const stopped = await invoke('readState', { token });
   assert.ok(['refused', 'ended', 'unavailable', 'unknown'].includes(stopped.status), 'MCP read state after sharing stopped');
   assert.equal(stopped.payload?.state, undefined, 'The revoked response contained state');
+  assert.ok(['refused', 'ended', 'unavailable', 'unknown'].includes(
+    (await browse(concepts, { concept: 'Component' })).status), 'MCP browsed records after sharing stopped');
 }
 
 const scratch = await mkdtemp(join(tmpdir(), 'gyld-assistance-smoke-'));
 try {
   await withMcp((invoke) => withChrome(chrome, join(scratch, 'chrome-'), (page) => exercise(page, invoke)));
   console.log(writeMode
-    ? 'Verified opt-in zoom writes, rendered state, stale write rejection, and restoration through Glade.'
+    ? 'Verified approved record navigation, zoom writes, stale action rejection, and revocation through Glade.'
     : 'Verified explicit pairing, fresh read-only viewer state, and revocation through Glade.');
 } finally {
   await rm(scratch, { recursive: true, force: true });

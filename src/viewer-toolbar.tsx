@@ -29,6 +29,7 @@ export function ViewerToolbar({ Inspection }: { Inspection?: ComponentType }) {
           Desktop {desk} · {service.selecting ? 'Switching handle…' : handle ? `Handle ${handle.label}` : 'Choose handle'}
         </button>
         {project?.retry && <button onClick={project.retry}>Retry project details</button>}
+        <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.viewLibrary })}>Views</button>
         <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.tasks, params })}>Open live Tasks</button>
         <button disabled={service.selecting} onClick={() => open?.({ toolId: TOOL.documents, params })}>Open live Documents</button>
         <button onClick={sessionLink}>Copy session link</button>

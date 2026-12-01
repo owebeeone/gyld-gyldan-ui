@@ -1,7 +1,7 @@
 import { defineGrip, grok, main } from '@grythjs/plugin-api';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
 import { createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
-import { CATALOG, type Catalog } from './catalog-connection';
+import { CATALOG, invokeWhenFree, type Catalog } from './catalog-connection';
 import { pendingWrites, type IndexedViewer } from './indexed-viewer';
 import { GyldCommandError, type GyldRequest } from './live-stream';
 import { TOOL } from './tool-links';
@@ -37,6 +37,7 @@ const fields = {
   'task.create': ['task'], 'task.update': ['task'],
   'task.note': ['task', 'event'], 'task.transition': ['task', 'event'],
   'document.create': ['document'], 'document.update': ['document'],
+  'record.update': ['record'],
   'handle.create': ['handle'], 'folder.create': ['folder'], 'folder.move': ['folder', 'entry'],
   'folder.remove': ['folder'],
 } as const;
@@ -46,7 +47,7 @@ export function checkedReceipt(request: Request, reply: Receipt) {
   if (reply?.request_id !== request.request_id || !expected) throw new Error('The save receipt could not be verified.');
   if (reply.status === 'unresolved') return undefined;
   if (expected.some(kind => typeof reply.records?.[kind] !== 'string' || !reply.records[kind])) throw new Error('The save receipt could not be verified.');
-  const key = request.op.startsWith('task.') ? 'task' : 'document';
+  const key = expected[0];
   if (request.args.record_id && reply.records?.[key] !== request.args.record_id) {
     throw new Error('The receipt named a different record.');
   }
@@ -175,7 +176,8 @@ export function catalogWriteTaps(storage: IndexedViewer) {
       }
       if (!prior && (previous || Object.values(journal.get() ?? {}).some(entry =>
         sameDestination(entry, scope) && !entry.outcome && entry.request.op === request.op &&
-        JSON.stringify(entry.request.args) === JSON.stringify(request.args)))) {
+        (request.op === 'record.update' ? entry.request.args.record_id === request.args.record_id
+          : JSON.stringify(entry.request.args) === JSON.stringify(request.args))))) {
         throw new Error('An earlier attempt is awaiting a receipt. Use Pending saves to recover it.');
       }
       const entry = prior ?? { mountId: scope.mount.mountId, handle: scope.handle, authority: writeAuthority(scope), request, origin };
@@ -186,7 +188,7 @@ export function catalogWriteTaps(storage: IndexedViewer) {
         throw new GyldCommandError('selection_changed', 'The active handle changed before sending.');
       }
       try {
-        const raw = await scope.invoke<Receipt>(request);
+        const raw = await invokeWhenFree<Receipt>(scope, request);
         const receipt = checkedReceipt(request, raw);
         if (!receipt) throw new Error('No receipt is available yet.');
         return await confirm(entry, receipt);

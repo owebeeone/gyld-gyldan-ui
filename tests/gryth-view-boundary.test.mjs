@@ -12,7 +12,7 @@ const views = [
   'viewer-toolbar.tsx', 'debug/inspection-view.tsx',
 ];
 const tools = ['activity', 'concepts', 'documentRecord', 'documents', 'folderExplorer', 'folderResults', 'folders',
-  'handleExplorer', 'handles', 'release', 'sessions', 'taskRecord', 'tasks'];
+  'generatedView', 'handleExplorer', 'handles', 'release', 'sessionInspector', 'sessions', 'taskRecord', 'tasks', 'viewLibrary'];
 
 function visit(path, inspect) {
   const text = readFileSync(join(source, path), 'utf8');
@@ -32,6 +32,7 @@ test('every registered Gyld view uses fixed Grip names and delegates state and I
       if (ts.isIdentifier(node)) {
         assert.ok(!prohibitedHooks.has(node.text), `${place} uses ${node.text}`);
         assert.ok(!['BaseTap', 'fetch', 'indexedDB', 'localStorage', 'sessionStorage', 'CATALOG',
+          'READ_PLAN', 'READ_RESULT', 'READ_STATUS', 'READ_REFRESH', 'CONCEPTS_RESULT', 'CONCEPTS_PROBLEM',
           'WRITE', 'DESKTOP_WINDOWS_TAP', 'DESKTOP_FOCUSED_TAP'].includes(node.text), `${place} uses ${node.text}`);
       }
       if (ts.isCallExpression(node)) {

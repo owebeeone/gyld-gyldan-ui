@@ -40,7 +40,10 @@
 
 .gyld-concept-viewport {
   box-sizing: border-box;
-  block-size: min(34em, 65vh);
+  /* Shrink to a small graph; the panel sets the largest height it can use. */
+  block-size: auto;
+  min-block-size: 8em;
+  max-block-size: min(34em, 65vh);
   overflow: auto;
   border: 1px solid var(--gyld-line);
   border-radius: 0.6em;
@@ -101,8 +104,8 @@
 
 .gyld-concept-nodes li {
   position: absolute;
-  inline-size: 13em;
-  block-size: 2.8em;
+  inline-size: 11em;
+  block-size: 3em;
   transition: left 260ms ease, top 260ms ease;
 }
 
@@ -111,16 +114,17 @@
   place-content: center start;
   inline-size: 100%;
   block-size: 100%;
-  padding: 0.35em 0.65em;
+  padding: 0.3em 0.55em;
   border-color: var(--gyld-line);
   background: var(--gyld-paper);
   color: var(--gyld-ink);
   font-weight: 600;
+  font-size: 0.92em;
   line-height: 1.15;
   text-align: start;
 }
 
-.gyld-concept-nodes button span {
+.gyld-concept-nodes button .gyld-concept-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

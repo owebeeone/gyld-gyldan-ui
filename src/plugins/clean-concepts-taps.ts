@@ -1,10 +1,15 @@
-import { defineGrip } from '@grythjs/plugin-api';
-import { createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
+import { defineGrip, DESKTOP_OPEN_TOOL } from '@grythjs/plugin-api';
+import { createAsyncValueTap, createAtomValueTap, createFunctionTap, type Tap } from '@owebeeone/grip-react';
 import { glialTap } from '@owebeeone/glial-runtime/grip';
-import { CONNECTION_STATUS } from '../catalog-connection';
-import { CONCEPTS_ENABLED, CONCEPTS_RESULT, READ_PLAN, READ_RESULT } from '../catalog-reads';
+import { CATALOG, CONNECTION_STATUS } from '../catalog-connection';
+import { CHANGED, read } from '../catalog-reads';
+import { CATALOG_COMMIT } from '../catalog-writes';
+import { CONCEPTS_ENABLED, CONCEPTS_PROBLEM, CONCEPTS_RECONNECT, CONCEPTS_RESULT,
+  READ_PLAN, READ_REFRESH, READ_RESULT, READ_STATUS } from '../catalog-reads';
+import { edgeKey } from '../concept-focus-layout';
 import { editorDraft, type IndexedViewer } from '../indexed-viewer';
-import { conceptEdgePath, conceptRelationships, placeConcepts, type Concept } from './clean-concept-layout';
+import { TOOL } from '../tool-links';
+import { conceptEdgePath, conceptRelationships, conceptTitle, placeConcepts, type Concept } from './clean-concept-layout';
 
 type Point = { x: number; y: number };
 type Preferences = { graph: boolean; focus?: string; zoom?: number; scroll?: Point };
@@ -22,6 +27,12 @@ export const PREFERENCES = defineGrip<Preferences>('Gyld.Concepts.Preferences');
 // The private page retains preferences. Camera measurements and pointer gestures belong to the live tab.
 const CAMERA = defineGrip<Camera>('Gyld.Concepts.Camera');
 export const CONCEPT_VIEW = defineGrip<ConceptView | undefined>('Gyld.Concepts.View');
+export type ConceptCount = { count: number; handles: { id: string; label: string; count: number }[] };
+type Counted = { scope: string; counts?: ReadonlyMap<string, ConceptCount>; error?: string };
+const COUNTS = defineGrip<Counted | undefined>('Gyld.Concepts.Counts');
+export const CONCEPT_LOAD = defineGrip<{ handleLabel?: string; issue?: string; busy: boolean;
+  refresh?: () => void; openRecords?: (concept: Concept) => void;
+  counts?: ReadonlyMap<string, ConceptCount>; countIssue?: string }>('Gyld.Concepts.Load');
 export const INTENT = defineGrip<(intent: Intent) => void>('Gyld.Concepts.Intent');
 const conceptPreferences = { ...editorDraft, glade_id: { id: 'gyld.viewer.concepts' } };
 const initialPreferences: Preferences = { graph: false };
@@ -37,15 +48,26 @@ function projectConcepts(rows: readonly Concept[], view: Preferences, camera: Ca
   const emphasized = selected?.id ?? camera.hover ?? camera.focused;
   const related = new Set(edges.filter(edge => edge.target === emphasized || edge.source === emphasized)
     .flatMap(edge => [edge.source, edge.target]));
+  const inherited = rows.some(concept => (concept.present_in?.length ?? 0) > 1);
   return {
     graph: view.graph, selected, groups, concepts: ordered.map(concept => ({ concept, parents: parents(concept) })),
     picture: layout && {
       width: layout.width, height: layout.height,
-      nodes: [...layout.positions].map(([id, position]) => ({ concept: byId.get(id)!, position, related: related.has(id) })),
-      edges: edges.map(edge => {
+      nodes: [...layout.positions].map(([id, position]) => {
+        const concept = byId.get(id)!;
+        const here = concept.present_in?.at(-1)?.id;
+        // Only mark definitions that belong to this handle when it inherits from another.
+        const local = inherited && here !== undefined && (concept.definition_from?.id ?? here) === here;
+        return { concept, position, related: related.has(id), local };
+      }),
+      // With every concept shown, references draw only for the concept under the pointer or keyboard.
+      edges: edges.filter(edge => selected || edge.kind === 'inheritance' ||
+        (emphasized !== undefined && (edge.source === emphasized || edge.target === emphasized))).map(edge => {
         const active = edge.target === emphasized || edge.source === emphasized;
         return { ...edge, emphasis: emphasized ? (active ? 'active' : 'muted') : undefined,
-          path: conceptEdgePath(layout.positions.get(edge.source)!, layout.positions.get(edge.target)!, edge.kind) };
+          ...(layout.drawings?.get(edgeKey(edge)) ?? {
+            path: conceptEdgePath(layout.positions.get(edge.source)!, layout.positions.get(edge.target)!, edge.kind),
+          }) };
       }),
     },
     camera: {
@@ -54,6 +76,19 @@ function projectConcepts(rows: readonly Concept[], view: Preferences, camera: Ca
       dragging: camera.drag !== undefined,
     },
   };
+}
+
+function conceptCounts(value: unknown): ReadonlyMap<string, ConceptCount> | undefined {
+  const items = value && typeof value === 'object' && 'items' in value && Array.isArray(value.items) ? value.items : undefined;
+  if (!items) return undefined;
+  const counts = new Map<string, ConceptCount>();
+  for (const row of items) {
+    if (!row || typeof row.id !== 'string' || typeof row.count !== 'number' || !Array.isArray(row.handles)) continue;
+    counts.set(row.id, { count: row.count, handles: row.handles.filter((handle: unknown): handle is ConceptCount['handles'][number] =>
+      !!handle && typeof handle === 'object' && 'id' in handle && typeof handle.id === 'string' &&
+      'label' in handle && typeof handle.label === 'string' && 'count' in handle && typeof handle.count === 'number') });
+  }
+  return counts;
 }
 
 export function conceptTab(storage: IndexedViewer, tabId: string): Tap[] {
@@ -137,6 +172,33 @@ export function conceptTab(storage: IndexedViewer, tabId: string): Tap[] {
         }]]);
       },
     }),
+    // Counting scans every visible record. It reads apart from the concept list so a slow or
+    // unsupported count never hides the concepts, and the workspace watch re-runs it after each commit.
+    createAsyncValueTap({
+      provides: COUNTS, destinationParamGrips: [CATALOG, CHANGED, CATALOG_COMMIT],
+      keepStaleDataOnTransition: true,
+      requestKeyOf(params) {
+        const catalog = params.get(CATALOG);
+        const change = params.get(CHANGED);
+        const commit = params.get(CATALOG_COMMIT);
+        return catalog && JSON.stringify([catalog.key, change?.scope === catalog.key ? change.sequence : 0,
+          commit?.scope === catalog.key ? commit.sequence : 0]);
+      },
+      async fetcher(params, signal): Promise<Counted> {
+        const catalog = params.get(CATALOG)!;
+        // Wait briefly so a burst of commits recounts once and editors' commands go first.
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 600);
+          signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+        });
+        try {
+          return { scope: catalog.key, counts: conceptCounts(await read(catalog, { v: 1, op: 'concept.counts', args: {} }, signal)) };
+        } catch (error) {
+          signal.throwIfAborted();
+          return { scope: catalog.key, error: error instanceof Error ? error.message : String(error) };
+        }
+      },
+    }),
     createFunctionTap<{ view: typeof CONCEPT_VIEW }, { connection: typeof CONNECTION_STATUS; live: typeof CONCEPTS_RESULT;
       fallback: typeof READ_RESULT; preferences: typeof PREFERENCES; camera: typeof CAMERA }>({
       provides: [CONCEPT_VIEW], homeParamGrips: [CONNECTION_STATUS, CONCEPTS_RESULT, READ_RESULT, PREFERENCES, CAMERA],
@@ -146,6 +208,35 @@ export function conceptTab(storage: IndexedViewer, tabId: string): Tap[] {
           : getHomeParam<'fallback'>(READ_RESULT)?.concepts?.items) as Concept[] | undefined;
         const state = getHomeParam<'preferences'>(PREFERENCES) ?? initialPreferences;
         return new Map([[CONCEPT_VIEW, rows && projectConcepts(rows, state, getHomeParam<'camera'>(CAMERA) ?? camera.get())]]);
+      },
+    }),
+    createFunctionTap<{ load: typeof CONCEPT_LOAD }, {
+      connection: typeof CONNECTION_STATUS; result: typeof READ_RESULT; status: typeof READ_STATUS;
+      view: typeof CONCEPT_VIEW; issue: typeof CONCEPTS_PROBLEM; reconnect: typeof CONCEPTS_RECONNECT;
+      refresh: typeof READ_REFRESH; open: typeof DESKTOP_OPEN_TOOL; counts: typeof COUNTS; catalog: typeof CATALOG;
+    }>({
+      provides: [CONCEPT_LOAD],
+      homeParamGrips: [CONNECTION_STATUS, READ_RESULT, READ_STATUS, CONCEPT_VIEW, CONCEPTS_PROBLEM, CONCEPTS_RECONNECT,
+        READ_REFRESH, DESKTOP_OPEN_TOOL, COUNTS, CATALOG],
+      compute: ({ getHomeParam: get }) => {
+        const connection = get<'connection'>(CONNECTION_STATUS);
+        const state = get<'status'>(READ_STATUS)?.state;
+        const readError = state?.type === 'error' || state?.type === 'stale-with-error' ? state.error.message : undefined;
+        const native = connection?.mount?.conceptsWatch;
+        const issue = native ? get<'issue'>(CONCEPTS_PROBLEM) : readError;
+        const read = get<'refresh'>(READ_REFRESH);
+        const refresh = native ? get<'reconnect'>(CONCEPTS_RECONNECT) : read && (() => read.refresh(true));
+        const handle = get<'result'>(READ_RESULT)?.workspace?.handle as { label?: string } | undefined;
+        const busy = !get<'view'>(CONCEPT_VIEW) && !issue && connection?.status === 'ready';
+        const open = get<'open'>(DESKTOP_OPEN_TOOL);
+        const openRecords = open && ((concept: Concept) => open({ toolId: TOOL.generatedView, params: {
+          conceptId: concept.id, conceptLabel: conceptTitle(concept),
+        } }));
+        // Counts from another handle or desktop never show here.
+        const counted = get<'counts'>(COUNTS);
+        const current = counted?.scope === get<'catalog'>(CATALOG)?.key ? counted : undefined;
+        return new Map([[CONCEPT_LOAD, { handleLabel: handle?.label, issue, busy, refresh, openRecords,
+          counts: current?.counts, countIssue: current?.error }]]);
       },
     })];
 }

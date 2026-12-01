@@ -102,8 +102,11 @@ try {
   await wait('native Concepts delta', contains('Model'));
   await wait('native Concepts provenance', contains('From Reference handle'));
   await click('Graph view');
-  await wait('typed edges', `!!document.querySelector('[data-reference-property="traces"]')`);
+  await wait('inheritance overview', `!!document.querySelector('[data-concept-id="design"]')`);
+  // The overview draws references only for the concept under the pointer or keyboard.
+  assert.equal(await evaluate(`!!document.querySelector('[data-reference-property="traces"]')`), false);
   await wait('focus Design', `(() => { const node = document.querySelector('[data-concept-id="design"]'); if (node) { node.click(); return true; } })()`);
+  await wait('typed edges', `!!document.querySelector('[data-reference-property="traces"]')`);
   await wait('relationship details', contains('References'));
   const scale = `document.querySelector('[aria-label="Graph zoom level"]').textContent`;
   const fitted = await evaluate(scale);
